@@ -15,6 +15,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../../models/user_model.dart';
 import '../../staff/providers/staff_provider.dart';
 import '../providers/dashboard_salary_provider.dart';
+import '../../backup/widgets/csv_export_dialog.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -132,45 +133,60 @@ class DashboardScreen extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Welcome Header Banner
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Dashboard Overview',
-                  style: textTheme.displaySmall?.copyWith(
-                    color: AppColors.textPrimary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                AppSizes.h4,
-                Text(
-                  'Track clinical patients activity, outstanding dues, and weekly revenue graphs.',
-                  style: textTheme.bodyMedium,
-                ),
-              ],
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSizes.p16, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSizes.p16,
+            runSpacing: AppSizes.p12,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.calendar_today_rounded, size: 16, color: AppColors.primary),
-                  AppSizes.w8,
                   Text(
-                    DateFormat('EEEE, d MMMM yyyy').format(DateTime.now()),
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary),
+                    'Dashboard Overview',
+                    style: textTheme.displaySmall?.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  AppSizes.h4,
+                  Text(
+                    'Track clinical patients activity, outstanding dues, and weekly revenue graphs.',
+                    style: textTheme.bodyMedium,
                   ),
                 ],
               ),
-            ),
-          ],
+              Wrap(
+                spacing: AppSizes.p12,
+                runSpacing: AppSizes.p8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (isAdmin) const AdminCsvBackupButtons(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: AppSizes.p16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.calendar_today_rounded, size: 16, color: AppColors.primary),
+                        AppSizes.w8,
+                        Text(
+                          DateFormat('EEEE, d MMMM yyyy').format(DateTime.now()),
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
         AppSizes.h24,
 
