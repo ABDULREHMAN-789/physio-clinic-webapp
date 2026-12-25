@@ -13,6 +13,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../staff/providers/staff_provider.dart';
 import '../../billing/providers/massage_chair_provider.dart';
 import '../../../models/user_model.dart';
+import '../widgets/monthly_package_section.dart';
 import 'package:uuid/uuid.dart';
 
 class PatientDetailsScreen extends ConsumerWidget {
@@ -30,7 +31,9 @@ class PatientDetailsScreen extends ConsumerWidget {
     final authState = ref.watch(authProvider);
     final staffAsync = ref.watch(staffProvider);
     final isAdmin = authState.role == 'Admin';
-    final massageChairBillsAsync = ref.watch(massageChairBillsStreamProvider);
+    final massageChairBillsAsync = isAdmin
+        ? ref.watch(massageChairBillsStreamProvider)
+        : const AsyncValue<List<MassageChairBillModel>>.data([]);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -50,25 +53,27 @@ class PatientDetailsScreen extends ConsumerWidget {
             }
             final patient = patients.firstWhere((p) => p.patientId == patientId);
 
-            return sessionsAsync.when(
-              data: (sessions) {
-                final patientSessions = sessions.where((s) => s.patientId == patientId).toList();
-                final massageBills = (massageChairBillsAsync.valueOrNull ?? <MassageChairBillModel>[])
-                        .where((b) => b.customerId == patientId)
-                        .toList();
-                final staffList = staffAsync.valueOrNull ?? <UserModel>[];
-                return _buildDetailsLayout(
-                  context,
-                  ref,
-                  patient,
-                  patientSessions,
-                  massageBills,
-                  isAdmin,
-                  staffList,
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primary)),
-              error: (err, stack) => Center(child: Text('Error loading session history: $err')),
+            final patientSessions = (sessionsAsync.valueOrNull ?? <SessionModel>[])
+                .where((s) => s.patientId == patientId)
+                .toList();
+            final massageBills = (massageChairBillsAsync.valueOrNull ?? <MassageChairBillModel>[])
+                .where((b) => b.customerId == patientId)
+                .toList();
+            final staffList = staffAsync.valueOrNull ?? <UserModel>[];
+
+            return _buildDetailsLayout(
+              context,
+              ref,
+              patient,
+              patientSessions,
+              massageBills,
+              isAdmin,
+              staffList,
+              sessionsLoading: sessionsAsync.isLoading && !sessionsAsync.hasValue,
+              sessionsError: sessionsAsync.hasError ? sessionsAsync.error.toString() : null,
+              massageBillsError: isAdmin && massageChairBillsAsync.hasError
+                  ? massageChairBillsAsync.error.toString()
+                  : null,
             );
           },
           loading: () => const Center(child: CircularProgressIndicator(color: AppColors.primary)),
@@ -85,8 +90,11 @@ class PatientDetailsScreen extends ConsumerWidget {
     List<SessionModel> sessions,
     List<MassageChairBillModel> massageBills,
     bool isAdmin,
-    List<UserModel> staffList,
-  ) {
+    List<UserModel> staffList, {
+    bool sessionsLoading = false,
+    String? sessionsError,
+    String? massageBillsError,
+  }) {
     final formatter = DateFormat('dd MMM yyyy');
     
     // Consultation Fee logic (accessible to admin)
@@ -196,20 +204,50 @@ class PatientDetailsScreen extends ConsumerWidget {
                         ],
                       ),
                       AppSizes.h4,
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                           color: AppColors.primaryLight,
-                           borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
-                        ),
-                        child: Text(
-                          patient.patientId,
-                          style: const TextStyle(
-                            color: AppColors.primaryDark,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 11,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                               color: AppColors.primaryLight,
+                               borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                            ),
+                            child: Text(
+                              patient.patientId,
+                              style: const TextStyle(
+                                color: AppColors.primaryDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (patient.isMonthlyPackage)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Colors.teal.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.calendar_month_rounded, size: 12, color: Colors.teal),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Monthly Package • Rs. ${NumberFormat('#,##0').format(patient.monthlyPackageAmount ?? 0.0)} • ${patient.monthlySessionsIncluded} sessions',
+                                    style: const TextStyle(
+                                      color: Colors.teal,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -534,15 +572,65 @@ class PatientDetailsScreen extends ConsumerWidget {
             ],
           ),
           AppSizes.h24,
-          Expanded(
-            child: timelineData.isEmpty
-                ? _buildEmptyUnifiedState(context, patient)
-                : ListView.builder(
-                    itemCount: timelineData.length,
-                    itemBuilder: (context, index) {
-                      return timelineData[index].widgetBuilder(index == timelineData.length - 1);
-                    },
+          if (sessionsError != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: AppSizes.p12),
+              padding: const EdgeInsets.all(AppSizes.p12),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Error loading session history: $sessionsError',
+                      style: const TextStyle(color: AppColors.error, fontSize: 12),
+                    ),
                   ),
+                ],
+              ),
+            ),
+          if (massageBillsError != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: AppSizes.p12),
+              padding: const EdgeInsets.all(AppSizes.p12),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Error loading massage chair bills: $massageBillsError',
+                      style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: sessionsLoading
+                ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                : timelineData.isEmpty
+                    ? _buildEmptyUnifiedState(context, patient)
+                    : ListView.builder(
+                        itemCount: timelineData.length,
+                        itemBuilder: (context, index) {
+                          return timelineData[index].widgetBuilder(index == timelineData.length - 1);
+                        },
+                      ),
           ),
         ],
       ),
@@ -561,6 +649,10 @@ class PatientDetailsScreen extends ConsumerWidget {
             ],
             if (consultationCard != null) ...[
               consultationCard,
+              AppSizes.h20,
+            ],
+            if (patient.isMonthlyPackage) ...[
+              MonthlyPackageSection(patient: patient, sessions: sessions),
               AppSizes.h20,
             ],
             AppSizes.h32,
@@ -590,6 +682,10 @@ class PatientDetailsScreen extends ConsumerWidget {
                   if (consultationCard != null) ...[
                     AppSizes.h20,
                     consultationCard,
+                  ],
+                  if (patient.isMonthlyPackage) ...[
+                    AppSizes.h20,
+                    MonthlyPackageSection(patient: patient, sessions: sessions),
                   ],
                 ],
               ),
@@ -809,7 +905,23 @@ class PatientDetailsScreen extends ConsumerWidget {
                               ),
                             ],
                           ),
-                          if (isAdmin)
+                          if (session.isMonthlyPackageSession)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.teal.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                              ),
+                              child: const Text(
+                                'Monthly',
+                                style: TextStyle(
+                                  color: Colors.teal,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            )
+                          else if (isAdmin)
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(

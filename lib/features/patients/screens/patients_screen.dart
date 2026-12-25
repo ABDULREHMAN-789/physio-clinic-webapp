@@ -236,119 +236,141 @@ class PatientsScreen extends ConsumerWidget {
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.vertical,
-        child: SizedBox(
-          width: double.infinity,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(AppColors.primaryLight.withValues(alpha: 0.4)),
-            dataRowMaxHeight: 70,
-            columnSpacing: AppSizes.p20,
-            columns: const [
-              DataColumn(label: Text('ID', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Name', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Age / Gender', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Phone', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Condition', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Reg. Date', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
-            ],
-            rows: patients.map((patient) {
-              return DataRow(
-                cells: [
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryLight,
-                            borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
-                          ),
-                          child: Text(
-                            patient.patientId,
-                            style: const TextStyle(
-                              color: AppColors.primaryDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                        if (patient.customerType == 'massage_chair') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF3E0),
-                              borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.chair_rounded, size: 12, color: Color(0xFFE65100)),
-                                SizedBox(width: 3),
-                                Text(
-                                  'Massage',
-                                  style: TextStyle(
-                                    color: Color(0xFFE65100),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.vertical,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  headingRowColor: WidgetStateProperty.all(AppColors.primaryLight.withValues(alpha: 0.4)),
+                  dataRowMaxHeight: 74,
+                  horizontalMargin: AppSizes.p16,
+                  columnSpacing: AppSizes.p16,
+                  columns: const [
+                    DataColumn(label: Text('ID', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Name', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Age / Gender', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Phone', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Condition', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg. Date', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
+                  ],
+                  rows: patients.map((patient) {
+                    return DataRow(
+                      cells: [
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primaryLight,
+                                  borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                ),
+                                child: Text(
+                                  patient.patientId,
+                                  style: const TextStyle(
+                                    color: AppColors.primaryDark,
                                     fontWeight: FontWeight.bold,
-                                    fontSize: 10,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              if (patient.customerType == 'massage_chair') ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFF3E0),
+                                    borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.chair_rounded, size: 12, color: Color(0xFFE65100)),
+                                      SizedBox(width: 3),
+                                      Text(
+                                        'Massage',
+                                        style: TextStyle(
+                                          color: Color(0xFFE65100),
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                        DataCell(
+                          patient.isMonthlyPackage
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      patient.fullName,
+                                      style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    _buildMonthlyPackageBadge(patient),
+                                  ],
+                                )
+                              : Text(
+                                  patient.fullName,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                                ),
+                        ),
+                        DataCell(Text('${patient.age} yrs / ${patient.gender}')),
+                        DataCell(Text(patient.phone)),
+                        DataCell(
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 180),
+                            child: Text(
+                              patient.medicalCondition,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w500),
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    Text(
-                      patient.fullName,
-                      style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
-                    ),
-                  ),
-                  DataCell(Text('${patient.age} yrs / ${patient.gender}')),
-                  DataCell(Text(patient.phone)),
-                  DataCell(
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(
-                        patient.medicalCondition,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                  ),
-                  DataCell(Text(formatter.format(patient.registrationDate))),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'View Patient History',
-                          icon: const Icon(Icons.visibility_outlined, color: AppColors.primary),
-                          onPressed: () => context.go('/patients/${patient.patientId}'),
                         ),
-                        IconButton(
-                          tooltip: 'Edit Details',
-                          icon: const Icon(Icons.edit_outlined, color: AppColors.secondary),
-                          onPressed: () => context.go('/patients/edit/${patient.patientId}', extra: patient),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete Patient',
-                          icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
-                          onPressed: () => _showDeleteConfirmation(context, ref, patient),
+                        DataCell(Text(formatter.format(patient.registrationDate))),
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'View Patient History',
+                                icon: const Icon(Icons.visibility_outlined, color: AppColors.primary),
+                                onPressed: () => context.go('/patients/${patient.patientId}'),
+                              ),
+                              IconButton(
+                                tooltip: 'Edit Details',
+                                icon: const Icon(Icons.edit_outlined, color: AppColors.secondary),
+                                onPressed: () => context.go('/patients/edit/${patient.patientId}', extra: patient),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete Patient',
+                                icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
+                                onPressed: () => _showDeleteConfirmation(context, ref, patient),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                  ),
-                ],
-              );
-            }).toList(),
-          ),
-        ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -370,14 +392,18 @@ class PatientsScreen extends ConsumerWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      patient.fullName,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPrimary,
+                    Expanded(
+                      child: Text(
+                        patient.fullName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
@@ -393,33 +419,42 @@ class PatientsScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    if (patient.customerType == 'massage_chair') ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF3E0),
-                          borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.chair_rounded, size: 12, color: Color(0xFFE65100)),
-                            SizedBox(width: 3),
-                            Text(
-                              'Massage',
-                              style: TextStyle(
-                                color: Color(0xFFE65100),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
                   ],
                 ),
+                if (patient.customerType == 'massage_chair' || patient.isMonthlyPackage) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (patient.customerType == 'massage_chair')
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF3E0),
+                            borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.chair_rounded, size: 12, color: Color(0xFFE65100)),
+                              SizedBox(width: 3),
+                              Text(
+                                'Massage',
+                                style: TextStyle(
+                                  color: Color(0xFFE65100),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (patient.isMonthlyPackage)
+                        _buildMonthlyPackageBadge(patient),
+                    ],
+                  ),
+                ],
                 AppSizes.h8,
                 Text(
                   '${patient.age} years  •  ${patient.gender}',
@@ -479,6 +514,32 @@ class PatientsScreen extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildMonthlyPackageBadge(PatientModel patient) {
+    final amountStr = NumberFormat('#,##0').format(patient.monthlyPackageAmount ?? 0.0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.teal.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.calendar_month_rounded, size: 12, color: Colors.teal),
+          const SizedBox(width: 3),
+          Text(
+            'Monthly • Rs. $amountStr • ${patient.monthlySessionsIncluded} sess',
+            style: const TextStyle(
+              color: Colors.teal,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
