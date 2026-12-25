@@ -28,6 +28,9 @@ class ExcelImportService {
     'users': ImportCollectionType.users,
     'activitylogs': ImportCollectionType.activityLogs,
     'reassignmentlogs': ImportCollectionType.reassignmentLogs,
+    'monthlypackages': ImportCollectionType.monthlyPackages,
+    'packagepayments': ImportCollectionType.packagePayments,
+    'clinicsettings': ImportCollectionType.clinicSettings,
   };
 
   /// Parses an `.xlsx` workbook and builds ordered previews for all collection sheets.
@@ -108,10 +111,11 @@ class ExcelImportService {
       ));
     }
 
-    // Pass 1: collect patientIds & userIds from Patients and Staff sheets
-    // so Sessions and MassageChairBills in the same workbook pass orphan checks.
+    // Pass 1: collect patientIds, userIds, and packageIds from queued sheets
+    // so Sessions, MassageChairBills, and PackagePayments in the same workbook pass orphan checks.
     final queuedPatientIds = <String>{};
     final queuedUserIds = <String>{};
+    final queuedPackageIds = <String>{};
 
     for (final sheet in sheetTables) {
       final type = collectionOverrides[sheet.sheetName] ?? sheet.detected;
@@ -130,6 +134,8 @@ class ExcelImportService {
               queuedPatientIds.add(id);
             } else if (type == ImportCollectionType.users) {
               queuedUserIds.add(id);
+            } else if (type == ImportCollectionType.monthlyPackages) {
+              queuedPackageIds.add(id);
             }
           }
         }
@@ -148,6 +154,7 @@ class ExcelImportService {
         overrideCollection: override,
         queuedPatientIds: queuedPatientIds,
         queuedUserIds: queuedUserIds,
+        queuedPackageIds: queuedPackageIds,
       );
     }).toList()
       ..sort((a, b) {

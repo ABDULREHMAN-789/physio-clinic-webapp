@@ -260,6 +260,27 @@ class ExcelBackupService {
           records: snapshot.reassignmentLogs,
           dateField: 'assignmentDate',
         );
+        tryAddCollectionSheet(
+          sheetName: 'MonthlyPackages',
+          idField: 'packageId',
+          canonicalColumns: CsvBackupService.monthlyPackageColumns,
+          records: snapshot.monthlyPackages,
+          dateField: 'createdAt',
+        );
+        tryAddCollectionSheet(
+          sheetName: 'PackagePayments',
+          idField: 'paymentId',
+          canonicalColumns: CsvBackupService.packagePaymentColumns,
+          records: snapshot.packagePayments,
+          dateField: 'paymentDate',
+        );
+        tryAddCollectionSheet(
+          sheetName: 'ClinicSettings',
+          idField: 'settingId',
+          canonicalColumns: CsvBackupService.clinicSettingColumns,
+          records: snapshot.clinicSettings,
+          dateField: 'updatedAt',
+        );
         tryAddSalaryReportSheet();
         break;
       case BackupExportType.patients:
@@ -317,6 +338,33 @@ class ExcelBackupService {
           canonicalColumns: CsvBackupService.reassignmentLogColumns,
           records: snapshot.reassignmentLogs,
           dateField: 'assignmentDate',
+        );
+        break;
+      case BackupExportType.monthlyPackages:
+        tryAddCollectionSheet(
+          sheetName: 'MonthlyPackages',
+          idField: 'packageId',
+          canonicalColumns: CsvBackupService.monthlyPackageColumns,
+          records: snapshot.monthlyPackages,
+          dateField: 'createdAt',
+        );
+        break;
+      case BackupExportType.packagePayments:
+        tryAddCollectionSheet(
+          sheetName: 'PackagePayments',
+          idField: 'paymentId',
+          canonicalColumns: CsvBackupService.packagePaymentColumns,
+          records: snapshot.packagePayments,
+          dateField: 'paymentDate',
+        );
+        break;
+      case BackupExportType.clinicSettings:
+        tryAddCollectionSheet(
+          sheetName: 'ClinicSettings',
+          idField: 'settingId',
+          canonicalColumns: CsvBackupService.clinicSettingColumns,
+          records: snapshot.clinicSettings,
+          dateField: 'updatedAt',
         );
         break;
     }

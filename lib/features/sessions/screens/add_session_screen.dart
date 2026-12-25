@@ -6,9 +6,13 @@ import 'package:uuid/uuid.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_sizes.dart';
 import '../../../core/utils/validators.dart';
+import '../../../models/monthly_package_model.dart';
+import '../../../models/package_payment_model.dart';
 import '../../../models/patient_model.dart';
 import '../../../models/session_model.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../packages/domain/package_calculator.dart';
+import '../../packages/providers/monthly_package_provider.dart';
 import '../../patients/providers/patients_provider.dart';
 import '../providers/sessions_provider.dart';
 
@@ -137,25 +141,33 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
           : 'SE-${const Uuid().v4().substring(0, 5).toUpperCase()}';
 
       final authState = ref.read(authProvider);
+      final patientsList = ref.read(patientsStreamProvider).value ?? [];
+      final selectedPatient = patientsList.firstWhere(
+        (p) => p.patientId == _selectedPatientId,
+        orElse: () => PatientModel(
+          patientId: '',
+          fullName: '',
+          phone: '',
+          age: 0,
+          gender: '',
+          address: '',
+          medicalCondition: '',
+          notes: '',
+          registrationDate: DateTime.now(),
+        ),
+      );
+
+      final isMonthly = selectedPatient.isMonthlyPackage;
+      final sessionMonthKey = MonthlyPackageModel.buildMonthKey(_selectedDate);
+      final linkedPackageId = isMonthly
+          ? MonthlyPackageModel.buildPackageId(selectedPatient.patientId, sessionMonthKey)
+          : widget.session?.packageId;
+      final linkedMonthKey = isMonthly ? sessionMonthKey : widget.session?.monthKey;
+
       String therapistId = '';
       String therapistName = '';
 
       if (authState.role == 'Admin') {
-        final patientsList = ref.read(patientsStreamProvider).value ?? [];
-        final selectedPatient = patientsList.firstWhere(
-          (p) => p.patientId == _selectedPatientId,
-          orElse: () => PatientModel(
-            patientId: '',
-            fullName: '',
-            phone: '',
-            age: 0,
-            gender: '',
-            address: '',
-            medicalCondition: '',
-            notes: '',
-            registrationDate: DateTime.now(),
-          ),
-        );
         if (selectedPatient.isTemporarilyReassigned == true && selectedPatient.tempTherapistId != null) {
           therapistId = selectedPatient.tempTherapistId!;
           therapistName = selectedPatient.tempTherapistName ?? '';
@@ -180,11 +192,13 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
         patientId: _selectedPatientId!,
         sessionDate: _selectedDate,
         treatmentNotes: _notesController.text.trim(),
-        charges: double.parse(_chargesController.text.trim()),
-        paymentStatus: _paymentStatus,
+        charges: isMonthly ? 0.0 : double.parse(_chargesController.text.trim()),
+        paymentStatus: isMonthly ? 'Paid' : _paymentStatus,
         nextRecommendation: _recommendationController.text.trim(),
         therapistId: therapistId,
         therapistName: therapistName,
+        packageId: linkedPackageId,
+        monthKey: linkedMonthKey,
       );
 
       final notifier = ref.read(sessionOperationProvider.notifier);
@@ -228,6 +242,13 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
     final operationState = ref.watch(sessionOperationProvider);
     final dateFormatter = DateFormat('EEEE, dd MMMM yyyy');
     final timeFormatter = DateFormat('hh:mm a');
+    final patientsList = patientsAsync.valueOrNull ?? const <PatientModel>[];
+    final selectedPatient = (_selectedPatientId != null &&
+            patientsList.any((p) => p.patientId == _selectedPatientId))
+        ? patientsList.firstWhere((p) => p.patientId == _selectedPatientId)
+        : null;
+    final isMonthlyPatient = selectedPatient?.isMonthlyPackage ?? false;
+    final sessionMonthKey = MonthlyPackageModel.buildMonthKey(_selectedDate);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -376,7 +397,17 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
                         ),
                         AppSizes.h24,
 
-                        // Charges and Payment Status Switch
+                        // Monthly Package Banner (for Monthly Package patients)
+                        if (isMonthlyPatient && selectedPatient != null) ...[
+                          _buildMonthlyPackageBanner(
+                            selectedPatient: selectedPatient,
+                            monthKey: sessionMonthKey,
+                          ),
+                          AppSizes.h24,
+                        ],
+
+                        // Charges and Payment Status Switch (Daily patients only)
+                        if (!isMonthlyPatient) ...[
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -529,6 +560,7 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
                           ],
                         ),
                         AppSizes.h24,
+                        ],
 
                         // Notes & Next Steps
                         const Text(
@@ -598,6 +630,135 @@ class _AddSessionScreenState extends ConsumerState<AddSessionScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildMonthlyPackageBanner({
+    required PatientModel selectedPatient,
+    required String monthKey,
+  }) {
+    final packagesAsync = ref.watch(patientPackagesStreamProvider(selectedPatient.patientId));
+    final paymentsAsync = ref.watch(patientPackagePaymentsStreamProvider(selectedPatient.patientId));
+    final patientSessionsAsync = ref.watch(patientSessionsStreamProvider(selectedPatient.patientId));
+
+    final packages = packagesAsync.valueOrNull ?? const <MonthlyPackageModel>[];
+    final payments = paymentsAsync.valueOrNull ?? const <PackagePaymentModel>[];
+    final sessions = patientSessionsAsync.valueOrNull ?? const <SessionModel>[];
+
+    final matchingPackages = packages.where((p) => p.monthKey == monthKey).toList();
+    final activePkg = matchingPackages.isNotEmpty ? matchingPackages.first : null;
+    final included = activePkg?.sessionsIncluded ?? selectedPatient.monthlySessionsIncluded;
+    final usedCount = PackageCalculator.countSessionsForMonth(
+      sessions: sessions,
+      patientId: selectedPatient.patientId,
+      monthKey: monthKey,
+    );
+    final isExtra = PackageCalculator.isNextSessionExtra(
+      usedCount: _isEditMode ? (usedCount > 0 ? usedCount - 1 : 0) : usedCount,
+      includedCount: included,
+    );
+    final nextCountLabel = _isEditMode ? '$usedCount/$included' : '${usedCount + 1}/$included';
+
+    final summary = activePkg != null
+        ? PackageCalculator.summarizePackage(package: activePkg, payments: payments)
+        : null;
+    final statusLabel = summary?.displayStatus ?? 'No package yet';
+    final remainingLabel = summary != null
+        ? 'Rs. ${NumberFormat('#,##0').format(summary.remaining)}'
+        : 'Rs. ${NumberFormat('#,##0').format(selectedPatient.monthlyPackageAmount ?? 0.0)}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSizes.p16),
+      decoration: BoxDecoration(
+        color: Colors.teal.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
+        border: Border.all(color: Colors.teal.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.calendar_month_rounded, color: Colors.teal, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Monthly Package • $monthKey',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: Colors.teal,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                  border: Border.all(color: Colors.teal.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.teal,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            children: [
+              Text(
+                'Sessions: $usedCount/$included (this will be $nextCountLabel)',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+              ),
+              Text(
+                'Remaining: $remainingLabel',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+              ),
+              const Text(
+                'Per-session fee: Rs. 0 (covered by package)',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          ),
+          if (isExtra) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.teal.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.info_outline_rounded, size: 14, color: Colors.teal),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Extra session — included in package ($nextCountLabel)',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.teal),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (activePkg == null && !selectedPatient.autoRenewPackage) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'No package for this month — Admin can create.',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.warning),
+            ),
+          ],
+        ],
       ),
     );
   }

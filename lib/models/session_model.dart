@@ -10,6 +10,8 @@ class SessionModel {
   final String nextRecommendation;
   final String? therapistId;
   final String? therapistName;
+  final String? packageId;
+  final String? monthKey;
 
   SessionModel({
     required this.sessionId,
@@ -21,7 +23,13 @@ class SessionModel {
     required this.nextRecommendation,
     this.therapistId,
     this.therapistName,
+    this.packageId,
+    this.monthKey,
   });
+
+  bool get isMonthlyPackageSession =>
+      (packageId != null && packageId!.isNotEmpty) ||
+      (monthKey != null && monthKey!.isNotEmpty);
 
   SessionModel copyWith({
     String? sessionId,
@@ -33,6 +41,8 @@ class SessionModel {
     String? nextRecommendation,
     String? therapistId,
     String? therapistName,
+    String? packageId,
+    String? monthKey,
   }) {
     return SessionModel(
       sessionId: sessionId ?? this.sessionId,
@@ -44,6 +54,8 @@ class SessionModel {
       nextRecommendation: nextRecommendation ?? this.nextRecommendation,
       therapistId: therapistId ?? this.therapistId,
       therapistName: therapistName ?? this.therapistName,
+      packageId: packageId ?? this.packageId,
+      monthKey: monthKey ?? this.monthKey,
     );
   }
 
@@ -58,6 +70,8 @@ class SessionModel {
       'nextRecommendation': nextRecommendation,
       'therapistId': therapistId,
       'therapistName': therapistName,
+      'packageId': packageId,
+      'monthKey': monthKey,
     };
   }
 
@@ -89,6 +103,8 @@ class SessionModel {
       nextRecommendation: map['nextRecommendation'] ?? '',
       therapistId: map['therapistId'],
       therapistName: map['therapistName'],
+      packageId: map['packageId'] as String?,
+      monthKey: map['monthKey'] as String?,
     );
   }
 }

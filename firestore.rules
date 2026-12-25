@@ -85,5 +85,26 @@ service cloud.firestore {
     match /reassignment_logs/{logId} {
       allow read, write: if isAuthenticated();
     }
+
+    // Monthly Packages collection — Admin writes, authenticated reads, never hard delete
+    match /monthly_packages/{packageId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Package Payments collection — Admin writes, authenticated reads, never hard delete
+    match /package_payments/{paymentId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Clinic Settings collection — authenticated reads, Admin writes, never hard delete
+    match /clinic_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
   }
 }
