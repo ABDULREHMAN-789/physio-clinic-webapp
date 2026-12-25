@@ -11,7 +11,7 @@
   ],
   "headers": [
     {
-      "source": "/(index\\.html|flutter_service_worker\\.js|manifest\\.json|version\\.json)",
+      "source": "/(index\\.html|manifest\\.json|version\\.json|main\\.dart\\.js|flutter_bootstrap\\.js|flutter_service_worker\\.js)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -20,7 +20,16 @@
       ]
     },
     {
-      "source": "/(.*)\\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|wasm)",
+      "source": "/(.*)\\.(js|css|wasm)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.(png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot)",
       "headers": [
         {
           "key": "Cache-Control",
