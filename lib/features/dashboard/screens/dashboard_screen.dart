@@ -13,7 +13,13 @@ import '../../sessions/providers/sessions_provider.dart';
 import '../../billing/providers/massage_chair_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../models/user_model.dart';
+import '../../../models/clinic_settings_model.dart';
+import '../../../models/monthly_package_model.dart';
+import '../../../models/package_payment_model.dart';
 import '../../staff/providers/staff_provider.dart';
+import '../../packages/domain/package_calculator.dart';
+import '../../packages/domain/package_salary_calculator.dart';
+import '../../packages/providers/monthly_package_provider.dart';
 import '../providers/dashboard_salary_provider.dart';
 import '../../backup/widgets/csv_export_dialog.dart';
 
@@ -119,7 +125,31 @@ class DashboardScreen extends ConsumerWidget {
     final double consultationPending = patients
         .where((p) => (p.consultationPaymentStatus ?? 'Unpaid') == 'Unpaid' && (p.consultationFee != null && p.consultationFee! > 0))
         .fold(0.0, (sum, p) => sum + (p.consultationFee ?? 0.0));
-    final double combinedPendingDues = pendingDues + (isAdmin ? consultationPending : 0.0);
+
+    // Monthly Packages metrics (admin only)
+    final allPackages = isAdmin
+        ? (ref.watch(allMonthlyPackagesStreamProvider).valueOrNull ?? const <MonthlyPackageModel>[])
+        : const <MonthlyPackageModel>[];
+    final allPackagePayments = isAdmin
+        ? (ref.watch(allPackagePaymentsStreamProvider).valueOrNull ?? const <PackagePaymentModel>[])
+        : const <PackagePaymentModel>[];
+    final currentMonthKey = MonthlyPackageModel.buildMonthKey(DateTime.now());
+    final monthlyMetrics = PackageSalaryCalculator.computeDashboardMetrics(
+      monthKey: currentMonthKey,
+      packages: allPackages,
+      payments: allPackagePayments,
+    );
+    final double totalMonthlyRemainingDues = isAdmin
+        ? allPackages.fold(0.0, (sum, pkg) {
+            final summary = PackageCalculator.summarizePackage(
+              package: pkg,
+              payments: allPackagePayments,
+            );
+            return sum + summary.remaining;
+          })
+        : 0.0;
+    final double combinedPendingDues =
+        pendingDues + (isAdmin ? consultationPending + totalMonthlyRemainingDues : 0.0);
 
     // Massage chair calculations (admin only)
     final double massageChairRevenue = massageChairBills.where((b) => b.paymentStatus == 'Paid').fold(0.0, (sum, b) => sum + b.fee);
@@ -327,6 +357,8 @@ class DashboardScreen extends ConsumerWidget {
         AppSizes.h24,
 
         if (isAdmin) ...[
+          _buildMonthlyPackagesDashboardCard(context, monthlyMetrics, currentMonthKey),
+          AppSizes.h24,
           _buildAdminStaffSalariesCard(context),
           AppSizes.h24,
         ],
@@ -1025,12 +1057,100 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  Widget _buildMonthlyPackagesDashboardCard(
+    BuildContext context,
+    MonthlyPackagesDashboardMetrics metrics,
+    String monthKey,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    String formatRs(double v) => 'Rs. ${NumberFormat('#,##0').format(v)}';
+
+    Widget statTile(String label, String value, Color color) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(AppSizes.p12),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+            border: Border.all(color: color.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSizes.p24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(AppSizes.p8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.calendar_month_rounded, color: Colors.teal, size: 22),
+                ),
+                AppSizes.w12,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Monthly Packages ($monthKey)',
+                        style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                      ),
+                      Text(
+                        'Package collections, remaining dues (excluding waived), and status counts.',
+                        style: textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            AppSizes.h16,
+            Row(
+              children: [
+                statTile('Collected This Month', formatRs(metrics.collectedThisMonth), AppColors.success),
+                AppSizes.w12,
+                statTile('Remaining Dues', formatRs(metrics.totalRemainingDues), AppColors.error),
+                AppSizes.w12,
+                statTile('Paid', '${metrics.paidCount}', Colors.teal),
+                AppSizes.w12,
+                statTile('Partially Paid', '${metrics.partiallyPaidCount}', AppColors.warning),
+                AppSizes.w12,
+                statTile('Unpaid', '${metrics.unpaidCount}', AppColors.textSecondary),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAdminStaffSalariesCard(BuildContext context) {
     return Consumer(
       builder: (context, ref, _) {
         final textTheme = Theme.of(context).textTheme;
         final selectedMonth = ref.watch(salaryMonthFilterProvider);
         final salarySummaries = ref.watch(staffSalarySummaryProvider);
+        final unallocatedPkgRev = ref.watch(unallocatedPackageRevenueProvider);
+        final settings = ref.watch(salarySettingsStreamProvider).valueOrNull ?? const ClinicSettingsModel();
+        final authState = ref.watch(authProvider);
+        final isAdmin = authState.role == 'Admin';
+        final adminUser = authState.userModel;
 
         return Card(
           child: Padding(
@@ -1062,7 +1182,7 @@ class DashboardScreen extends ConsumerWidget {
                                 style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: AppColors.textPrimary),
                               ),
                               Text(
-                                'Overall therapist sessions and revenue generated with calculated salary shares for ${DateFormat('MMMM yyyy').format(selectedMonth)}',
+                                'Daily Paid + monthly package shares for ${DateFormat('MMMM yyyy').format(selectedMonth)} • Basis: ${settings.basisDisplayLabel}',
                                 style: textTheme.bodySmall,
                               ),
                             ],
@@ -1096,6 +1216,68 @@ class DashboardScreen extends ConsumerWidget {
                     );
                   },
                 ),
+                if (isAdmin && adminUser != null) ...[
+                  AppSizes.h12,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'Package Salary Basis (Admin):',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Instalment', style: TextStyle(fontSize: 12)),
+                        selected: !settings.isFullPaidBasis,
+                        onSelected: (selected) {
+                          if (selected && settings.isFullPaidBasis) {
+                            ref.read(monthlyPackageOperationProvider.notifier).updatePackageSalaryBasis(
+                                  basis: ClinicSettingsModel.basisInstalment,
+                                  adminUser: adminUser,
+                                );
+                          }
+                        },
+                      ),
+                      ChoiceChip(
+                        label: const Text('Full Paid', style: TextStyle(fontSize: 12)),
+                        selected: settings.isFullPaidBasis,
+                        onSelected: (selected) {
+                          if (selected && !settings.isFullPaidBasis) {
+                            ref.read(monthlyPackageOperationProvider.notifier).updatePackageSalaryBasis(
+                                  basis: ClinicSettingsModel.basisFullPaid,
+                                  adminUser: adminUser,
+                                );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+                if (unallocatedPkgRev > 0) ...[
+                  AppSizes.h12,
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                      border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline_rounded, size: 16, color: AppColors.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Unallocated package revenue (0 sessions conducted yet): Rs. ${NumberFormat('#,##0').format(unallocatedPkgRev)}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: AppSizes.p16),
                   child: Divider(),
@@ -1117,45 +1299,95 @@ class DashboardScreen extends ConsumerWidget {
                               ),
                               child: DataTable(
                                 headingRowColor: WidgetStateProperty.all(AppColors.primaryLight.withValues(alpha: 0.4)),
+                                horizontalMargin: 12,
+                                columnSpacing: 14,
+                                headingRowHeight: 54,
+                                headingTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                                dataTextStyle: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
                                 columns: const [
-                                  DataColumn(label: Text('Staff Member', style: TextStyle(fontWeight: FontWeight.bold))),
-                                  DataColumn(label: Text('Role', style: TextStyle(fontWeight: FontWeight.bold))),
-                                  DataColumn(label: Text('Revenue %', style: TextStyle(fontWeight: FontWeight.bold))),
-                                  DataColumn(label: Text('Sessions Conducted', style: TextStyle(fontWeight: FontWeight.bold))),
-                                  DataColumn(label: Text('Total Revenue Generated', style: TextStyle(fontWeight: FontWeight.bold))),
-                                  DataColumn(label: Text('Calculated Salary', style: TextStyle(fontWeight: FontWeight.bold))),
+                                  DataColumn(label: Text('Staff Member')),
+                                  DataColumn(label: Text('Role')),
+                                  DataColumn(label: Text('Rev %')),
+                                  DataColumn(label: Text('Sessions')),
+                                  DataColumn(label: Text('Daily\nRevenue')),
+                                  DataColumn(label: Text('Package\nRevenue Share')),
+                                  DataColumn(label: Text('Total\nRevenue')),
+                                  DataColumn(
+                                    label: Text(
+                                      'Calculated\nSalary',
+                                      style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                    ),
+                                  ),
                                 ],
-                                rows: salarySummaries.map((summary) {
-                                  final therapist = summary.staff;
-                                  final count = summary.sessionsCount;
-                                  final revenueGenerated = summary.totalRevenueGenerated;
-                                  final calculatedSalary = summary.calculatedSalary;
+                                rows: [
+                                  ...salarySummaries.map((summary) {
+                                    final therapist = summary.staff;
+                                    final count = summary.sessionsCount;
+                                    final dailyRev = summary.dailyRevenueGenerated;
+                                    final pkgRev = summary.packageRevenueShare;
+                                    final revenueGenerated = summary.totalRevenueGenerated;
+                                    final calculatedSalary = summary.calculatedSalary;
 
-                                  return DataRow(
-                                    cells: [
-                                      DataCell(
-                                        Column(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(therapist.fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.textPrimary)),
-                                            Text(therapist.email, style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
-                                          ],
+                                    return DataRow(
+                                      cells: [
+                                        DataCell(
+                                          Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(therapist.fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.textPrimary)),
+                                              Text(therapist.email, style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                      DataCell(Text(therapist.role)),
-                                      DataCell(Text('${therapist.revenuePercentage.toStringAsFixed(0)}%')),
-                                      DataCell(Text('$count')),
-                                      DataCell(Text('Rs. ${NumberFormat('#,##0').format(revenueGenerated)}')),
+                                        DataCell(Text(therapist.role)),
+                                        DataCell(Text('${therapist.revenuePercentage.toStringAsFixed(0)}%')),
+                                        DataCell(Text('$count')),
+                                        DataCell(Text('Rs. ${NumberFormat('#,##0').format(dailyRev)}')),
+                                        DataCell(Text('Rs. ${NumberFormat('#,##0').format(pkgRev)}', style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.w600))),
+                                        DataCell(Text('Rs. ${NumberFormat('#,##0').format(revenueGenerated)}')),
+                                        DataCell(
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.success.withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                            ),
+                                            child: Text(
+                                              'Rs. ${NumberFormat('#,##0').format(calculatedSalary)}',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  }),
+                                  DataRow(
+                                    color: WidgetStateProperty.all(AppColors.background),
+                                    cells: [
+                                      const DataCell(Text('TOTALS', style: TextStyle(fontWeight: FontWeight.bold))),
+                                      const DataCell(Text('-')),
+                                      const DataCell(Text('-')),
+                                      DataCell(Text('${salarySummaries.fold<int>(0, (s, r) => s + r.sessionsCount)}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                                      DataCell(Text('Rs. ${NumberFormat('#,##0').format(salarySummaries.fold<double>(0, (s, r) => s + r.dailyRevenueGenerated))}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                                      DataCell(Text('Rs. ${NumberFormat('#,##0').format(salarySummaries.fold<double>(0, (s, r) => s + r.packageRevenueShare))}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal))),
+                                      DataCell(Text('Rs. ${NumberFormat('#,##0').format(salarySummaries.fold<double>(0, (s, r) => s + r.totalRevenueGenerated))}', style: const TextStyle(fontWeight: FontWeight.bold))),
                                       DataCell(
-                                        Text(
-                                          'Rs. ${NumberFormat('#,##0').format(calculatedSalary)}',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.success.withValues(alpha: 0.16),
+                                            borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                          ),
+                                          child: Text(
+                                            'Rs. ${NumberFormat('#,##0').format(salarySummaries.fold<double>(0, (s, r) => s + r.calculatedSalary))}',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                          ),
                                         ),
                                       ),
                                     ],
-                                  );
-                                }).toList(),
+                                  ),
+                                ],
                               ),
                             ),
                           );

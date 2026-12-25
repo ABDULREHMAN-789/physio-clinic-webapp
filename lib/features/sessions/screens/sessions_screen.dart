@@ -332,6 +332,20 @@ class SessionsScreen extends ConsumerWidget {
                           patient.patientId,
                           style: const TextStyle(fontSize: 10, color: AppColors.textSecondary, fontWeight: FontWeight.bold),
                         ),
+                        if (session.isMonthlyPackageSession) ...[
+                          const SizedBox(height: 2),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: Colors.teal.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'Monthly',
+                              style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.teal),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -354,30 +368,39 @@ class SessionsScreen extends ConsumerWidget {
                   ),
                   DataCell(
                     Text(
-                      'Rs. ${NumberFormat('#,##0').format(session.charges)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                      session.isMonthlyPackageSession
+                          ? 'Package (Rs. 0)'
+                          : 'Rs. ${NumberFormat('#,##0').format(session.charges)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: session.isMonthlyPackageSession ? Colors.teal : AppColors.textPrimary,
+                      ),
                     ),
                   ),
                   DataCell(
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: (session.paymentStatus == 'Paid'
-                                ? AppColors.success
-                                : session.paymentStatus == 'Fee Waiver'
-                                    ? Colors.purple
-                                    : AppColors.error)
+                        color: (session.isMonthlyPackageSession
+                                ? Colors.teal
+                                : session.paymentStatus == 'Paid'
+                                    ? AppColors.success
+                                    : session.paymentStatus == 'Fee Waiver'
+                                        ? Colors.purple
+                                        : AppColors.error)
                             .withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
                       ),
                       child: Text(
-                        session.paymentStatus,
+                        session.isMonthlyPackageSession ? 'Monthly' : session.paymentStatus,
                         style: TextStyle(
-                          color: session.paymentStatus == 'Paid'
-                              ? AppColors.success
-                              : session.paymentStatus == 'Fee Waiver'
-                                  ? Colors.purple
-                                  : AppColors.error,
+                          color: session.isMonthlyPackageSession
+                              ? Colors.teal
+                              : session.paymentStatus == 'Paid'
+                                  ? AppColors.success
+                                  : session.paymentStatus == 'Fee Waiver'
+                                      ? Colors.purple
+                                      : AppColors.error,
                           fontWeight: FontWeight.bold,
                           fontSize: 11,
                         ),
@@ -466,22 +489,26 @@ class SessionsScreen extends ConsumerWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: (session.paymentStatus == 'Paid'
-                                ? AppColors.success
-                                : session.paymentStatus == 'Fee Waiver'
-                                    ? Colors.purple
-                                    : AppColors.error)
+                        color: (session.isMonthlyPackageSession
+                                ? Colors.teal
+                                : session.paymentStatus == 'Paid'
+                                    ? AppColors.success
+                                    : session.paymentStatus == 'Fee Waiver'
+                                        ? Colors.purple
+                                        : AppColors.error)
                             .withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
                       ),
                       child: Text(
-                        session.paymentStatus,
+                        session.isMonthlyPackageSession ? 'Monthly' : session.paymentStatus,
                         style: TextStyle(
-                          color: session.paymentStatus == 'Paid'
-                              ? AppColors.success
-                              : session.paymentStatus == 'Fee Waiver'
-                                  ? Colors.purple
-                                  : AppColors.error,
+                          color: session.isMonthlyPackageSession
+                              ? Colors.teal
+                              : session.paymentStatus == 'Paid'
+                                  ? AppColors.success
+                                  : session.paymentStatus == 'Fee Waiver'
+                                      ? Colors.purple
+                                      : AppColors.error,
                           fontWeight: FontWeight.bold,
                           fontSize: 11,
                         ),
@@ -517,8 +544,14 @@ class SessionsScreen extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Charges: Rs. ${NumberFormat('#,##0').format(session.charges)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textPrimary),
+                      session.isMonthlyPackageSession
+                          ? 'Package (Rs. 0)'
+                          : 'Charges: Rs. ${NumberFormat('#,##0').format(session.charges)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: session.isMonthlyPackageSession ? Colors.teal : AppColors.textPrimary,
+                      ),
                     ),
                     Row(
                       children: [

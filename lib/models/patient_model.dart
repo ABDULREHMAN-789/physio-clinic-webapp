@@ -1,6 +1,37 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class PatientModel {
+  static const String billingTypeDaily = 'Daily';
+  static const String billingTypeMonthlyPackage = 'MonthlyPackage';
+  static const int defaultMonthlySessionsIncluded = 26;
+
+  static String? validateMonthlyPackageAmount(String? value, {required bool isMonthlyPackage}) {
+    if (!isMonthlyPackage) return null;
+    if (value == null || value.trim().isEmpty) {
+      return 'Package amount is required';
+    }
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || parsed.isNaN || !parsed.isFinite) {
+      return 'Enter a valid amount';
+    }
+    if (parsed <= 0) {
+      return 'Package amount must be greater than 0';
+    }
+    return null;
+  }
+
+  static String? validateMonthlySessionsIncluded(String? value, {required bool isMonthlyPackage}) {
+    if (!isMonthlyPackage) return null;
+    if (value == null || value.trim().isEmpty) {
+      return 'Sessions per month is required';
+    }
+    final parsed = int.tryParse(value.trim());
+    if (parsed == null || parsed <= 0) {
+      return 'Enter a valid whole number greater than 0';
+    }
+    return null;
+  }
+
   final String patientId;
   final String fullName;
   final String phone;
@@ -26,6 +57,10 @@ class PatientModel {
   final String? consultationNotes;
   final String? paymentType; // 'feeWaiver' or 'regular'
   final bool? isFeeWaiver;
+  final String billingType; // 'Daily' or 'MonthlyPackage'
+  final double? monthlyPackageAmount;
+  final int monthlySessionsIncluded; // default 26
+  final bool autoRenewPackage; // default true
 
   PatientModel({
     required this.patientId,
@@ -53,7 +88,13 @@ class PatientModel {
     this.consultationNotes,
     this.paymentType,
     this.isFeeWaiver,
+    this.billingType = billingTypeDaily,
+    this.monthlyPackageAmount,
+    this.monthlySessionsIncluded = defaultMonthlySessionsIncluded,
+    this.autoRenewPackage = true,
   });
+
+  bool get isMonthlyPackage => billingType == billingTypeMonthlyPackage;
 
   bool get isFeeWaiverPatient =>
       isFeeWaiver == true ||
@@ -86,6 +127,10 @@ class PatientModel {
     String? consultationNotes,
     String? paymentType,
     bool? isFeeWaiver,
+    String? billingType,
+    double? monthlyPackageAmount,
+    int? monthlySessionsIncluded,
+    bool? autoRenewPackage,
   }) {
     return PatientModel(
       patientId: patientId ?? this.patientId,
@@ -113,6 +158,10 @@ class PatientModel {
       consultationNotes: consultationNotes ?? this.consultationNotes,
       paymentType: paymentType ?? this.paymentType,
       isFeeWaiver: isFeeWaiver ?? this.isFeeWaiver,
+      billingType: billingType ?? this.billingType,
+      monthlyPackageAmount: monthlyPackageAmount ?? this.monthlyPackageAmount,
+      monthlySessionsIncluded: monthlySessionsIncluded ?? this.monthlySessionsIncluded,
+      autoRenewPackage: autoRenewPackage ?? this.autoRenewPackage,
     );
   }
 
@@ -144,6 +193,10 @@ class PatientModel {
       'consultationNotes': consultationNotes,
       'paymentType': paymentType ?? (computedFeeWaiver ? 'feeWaiver' : 'regular'),
       'isFeeWaiver': computedFeeWaiver,
+      'billingType': billingType,
+      'monthlyPackageAmount': monthlyPackageAmount,
+      'monthlySessionsIncluded': monthlySessionsIncluded,
+      'autoRenewPackage': autoRenewPackage,
     };
   }
 
@@ -177,6 +230,32 @@ class PatientModel {
       return status.toString();
     }
 
+    String parseBillingType(dynamic value) {
+      if (value is String && value.trim() == billingTypeMonthlyPackage) {
+        return billingTypeMonthlyPackage;
+      }
+      return billingTypeDaily;
+    }
+
+    double? parseNullableDouble(dynamic value) {
+      if (value == null) return null;
+      if (value is num) return value.toDouble();
+      if (value is String) return double.tryParse(value.trim());
+      return null;
+    }
+
+    int parseMonthlySessions(dynamic value) {
+      if (value is num) {
+        final v = value.toInt();
+        return v > 0 ? v : defaultMonthlySessionsIncluded;
+      }
+      if (value is String) {
+        final v = int.tryParse(value.trim());
+        if (v != null && v > 0) return v;
+      }
+      return defaultMonthlySessionsIncluded;
+    }
+
     return PatientModel(
       patientId: map['patientId'] ?? '',
       fullName: map['fullName'] ?? '',
@@ -203,6 +282,10 @@ class PatientModel {
       consultationNotes: map['consultationNotes'] as String?,
       paymentType: map['paymentType'] as String?,
       isFeeWaiver: map['isFeeWaiver'] as bool?,
+      billingType: parseBillingType(map['billingType']),
+      monthlyPackageAmount: parseNullableDouble(map['monthlyPackageAmount']),
+      monthlySessionsIncluded: parseMonthlySessions(map['monthlySessionsIncluded']),
+      autoRenewPackage: map['autoRenewPackage'] is bool ? map['autoRenewPackage'] as bool : true,
     );
   }
 
@@ -233,6 +316,10 @@ class PatientModel {
       consultationNotes: consultationNotes,
       paymentType: paymentType,
       isFeeWaiver: isFeeWaiver,
+      billingType: billingType,
+      monthlyPackageAmount: monthlyPackageAmount,
+      monthlySessionsIncluded: monthlySessionsIncluded,
+      autoRenewPackage: autoRenewPackage,
     );
   }
 }

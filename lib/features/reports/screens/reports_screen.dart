@@ -16,11 +16,16 @@ import '../../../models/patient_model.dart';
 import '../../../models/session_model.dart';
 import '../../../models/massage_chair_bill_model.dart';
 import '../../../models/user_model.dart';
+import '../../../models/clinic_settings_model.dart';
+import '../../../models/monthly_package_model.dart';
+import '../../../models/package_payment_model.dart';
 import '../../patients/providers/patients_provider.dart';
 import '../../sessions/providers/sessions_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../billing/providers/massage_chair_provider.dart';
 import '../../staff/providers/staff_provider.dart';
+import '../../packages/domain/package_salary_calculator.dart';
+import '../../packages/providers/monthly_package_provider.dart';
 
 enum ReportType {
   registrations,
@@ -91,6 +96,13 @@ class ReportsScreen extends ConsumerWidget {
                       final sessions = sessionsAsync.valueOrNull ?? <SessionModel>[];
                       final mcBills = massageChairBillsAsync?.valueOrNull ?? <MassageChairBillModel>[];
                       final staff = staffAsync?.valueOrNull ?? <UserModel>[];
+                      final packages = isAdmin
+                          ? (ref.read(allMonthlyPackagesStreamProvider).valueOrNull ?? const <MonthlyPackageModel>[])
+                          : const <MonthlyPackageModel>[];
+                      final packagePayments = isAdmin
+                          ? (ref.read(allPackagePaymentsStreamProvider).valueOrNull ?? const <PackagePaymentModel>[])
+                          : const <PackagePaymentModel>[];
+                      final salarySettings = ref.read(salarySettingsStreamProvider).valueOrNull ?? const ClinicSettingsModel();
                       _showPrintPreviewDialog(
                         context,
                         selectedReport,
@@ -100,6 +112,9 @@ class ReportsScreen extends ConsumerWidget {
                         mcBills,
                         staff,
                         isAdmin,
+                        packages: packages,
+                        packagePayments: packagePayments,
+                        salaryBasis: salarySettings.packageSalaryBasis,
                       );
                     },
                     icon: const Icon(Icons.print_rounded, size: 18),
@@ -271,7 +286,22 @@ class ReportsScreen extends ConsumerWidget {
       case ReportType.sessions:
         return _buildSessionsReport(context, filteredSessions, patients, timeFilter);
       case ReportType.staffSalary:
-        return _buildStaffSalaryReport(context, filteredSessions, staff, timeFilter);
+        return Consumer(
+          builder: (context, ref, _) {
+            final packages = ref.watch(allMonthlyPackagesStreamProvider).valueOrNull ?? const <MonthlyPackageModel>[];
+            final packagePayments = ref.watch(allPackagePaymentsStreamProvider).valueOrNull ?? const <PackagePaymentModel>[];
+            final salarySettings = ref.watch(salarySettingsStreamProvider).valueOrNull ?? const ClinicSettingsModel();
+            return _buildStaffSalaryReport(
+              context,
+              filteredSessions,
+              staff,
+              timeFilter,
+              packages: packages,
+              packagePayments: packagePayments,
+              salaryBasis: salarySettings.packageSalaryBasis,
+            );
+          },
+        );
     }
   }
 
@@ -919,8 +949,11 @@ class ReportsScreen extends ConsumerWidget {
     List<SessionModel> sessions,
     List<MassageChairBillModel> massageChairBills,
     List<UserModel> staff,
-    bool isAdmin,
-  ) {
+    bool isAdmin, {
+    List<MonthlyPackageModel> packages = const [],
+    List<PackagePaymentModel> packagePayments = const [],
+    String salaryBasis = ClinicSettingsModel.basisInstalment,
+  }) {
     showDialog(
       context: context,
       builder: (context) => PrintPreviewDialog(
@@ -931,6 +964,9 @@ class ReportsScreen extends ConsumerWidget {
         massageChairBills: massageChairBills,
         staff: staff,
         isAdmin: isAdmin,
+        packages: packages,
+        packagePayments: packagePayments,
+        salaryBasis: salaryBasis,
       ),
     );
   }
@@ -939,38 +975,27 @@ class ReportsScreen extends ConsumerWidget {
     BuildContext context,
     List<SessionModel> sessions,
     List<UserModel> staff,
-    TimeFilter timeFilter,
-  ) {
+    TimeFilter timeFilter, {
+    List<MonthlyPackageModel> packages = const [],
+    List<PackagePaymentModel> packagePayments = const [],
+    String salaryBasis = ClinicSettingsModel.basisInstalment,
+  }) {
     final textTheme = Theme.of(context).textTheme;
+    final basisLabel = salaryBasis == ClinicSettingsModel.basisFullPaid ? 'Full Paid' : 'Instalment';
 
-    // Filter staff members to therapists only
-    final therapists = staff.where((s) => s.role == 'Therapist').toList();
-
-    // Summary calculations
-    double totalSessionsConducted = 0;
-    double totalRevenueGenerated = 0;
-    double totalSalaryExpense = 0;
-
-    final List<_StaffSalaryRowData> rowsData = [];
-    for (final therapist in therapists) {
-      final therapistSessions = sessions.where((s) => s.therapistId == therapist.userId).toList();
-      final double revenue = therapistSessions.where((s) => s.paymentStatus == 'Paid').fold(0.0, (sum, s) => sum + s.charges);
-      final int count = therapistSessions.length;
-      final double salary = revenue * (therapist.revenuePercentage / 100);
-
-      totalSessionsConducted += count;
-      totalRevenueGenerated += revenue;
-      totalSalaryExpense += salary;
-
-      rowsData.add(_StaffSalaryRowData(
-        name: therapist.fullName,
-        email: therapist.email,
-        percentage: therapist.revenuePercentage,
-        sessionsCount: count,
-        revenue: revenue,
-        salary: salary,
-      ));
-    }
+    final result = _computeUnifiedSalaryReport(
+      sessions: sessions,
+      staff: staff,
+      packages: packages,
+      packagePayments: packagePayments,
+      salaryBasis: salaryBasis,
+    );
+    final rowsData = result.rows;
+    final totalSessionsConducted = result.totalSessionsConducted;
+    final totalDailyRevenue = result.totalDailyRevenue;
+    final totalPackageRevenue = result.totalPackageRevenue;
+    final totalRevenueGenerated = result.totalRevenueGenerated;
+    final totalSalaryExpense = result.totalSalaryExpense;
 
     return Card(
       child: Padding(
@@ -982,9 +1007,18 @@ class ReportsScreen extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Text(
-                      'Staff Salary Report (${_getFilterLabel(timeFilter)})',
-                      style: textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Staff Salary Report (${_getFilterLabel(timeFilter)})',
+                          style: textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                        ),
+                        Text(
+                          'Daily Paid + Monthly Package Shares • Basis: $basisLabel',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ),
+                      ],
                     ),
                   ),
                   Text(
@@ -996,7 +1030,7 @@ class ReportsScreen extends ConsumerWidget {
               AppSizes.h20,
               const Divider(),
               AppSizes.h20,
-              therapists.isEmpty
+              rowsData.isEmpty
                   ? const Center(child: Text('No therapists registered.'))
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1011,12 +1045,24 @@ class ReportsScreen extends ConsumerWidget {
                                 ),
                                 child: DataTable(
                                   headingRowColor: WidgetStateProperty.all(AppColors.primaryLight.withValues(alpha: 0.4)),
+                                  horizontalMargin: 12,
+                                  columnSpacing: 14,
+                                  headingRowHeight: 54,
+                                  headingTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                                  dataTextStyle: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
                                   columns: const [
                                     DataColumn(label: Text('Therapist')),
-                                    DataColumn(label: Text('Revenue Percentage')),
-                                    DataColumn(label: Text('Sessions Conducted')),
-                                    DataColumn(label: Text('Revenue Generated')),
-                                    DataColumn(label: Text('Calculated Salary')),
+                                    DataColumn(label: Text('Rev %')),
+                                    DataColumn(label: Text('Sessions')),
+                                    DataColumn(label: Text('Daily\nRevenue')),
+                                    DataColumn(label: Text('Package\nRevenue Share')),
+                                    DataColumn(label: Text('Total\nRevenue')),
+                                    DataColumn(
+                                      label: Text(
+                                        'Calculated\nSalary',
+                                        style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                      ),
+                                    ),
                                   ],
                                   rows: [
                                     ...rowsData.map((row) {
@@ -1034,11 +1080,20 @@ class ReportsScreen extends ConsumerWidget {
                                           ),
                                           DataCell(Text('${row.percentage.toStringAsFixed(0)}%')),
                                           DataCell(Text('${row.sessionsCount}')),
+                                          DataCell(Text('Rs. ${NumberFormat('#,##0').format(row.dailyRevenue)}')),
+                                          DataCell(Text('Rs. ${NumberFormat('#,##0').format(row.packageRevenue)}', style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.w600))),
                                           DataCell(Text('Rs. ${NumberFormat('#,##0').format(row.revenue)}')),
                                           DataCell(
-                                            Text(
-                                              'Rs. ${NumberFormat('#,##0').format(row.salary)}',
-                                              style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.success.withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                              ),
+                                              child: Text(
+                                                'Rs. ${NumberFormat('#,##0').format(row.salary)}',
+                                                style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1050,12 +1105,21 @@ class ReportsScreen extends ConsumerWidget {
                                       cells: [
                                         const DataCell(Text('TOTALS', style: TextStyle(fontWeight: FontWeight.bold))),
                                         const DataCell(Text('-')),
-                                        DataCell(Text('${totalSessionsConducted.toInt()}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                                        DataCell(Text('$totalSessionsConducted', style: const TextStyle(fontWeight: FontWeight.bold))),
+                                        DataCell(Text('Rs. ${NumberFormat('#,##0').format(totalDailyRevenue)}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                                        DataCell(Text('Rs. ${NumberFormat('#,##0').format(totalPackageRevenue)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal))),
                                         DataCell(Text('Rs. ${NumberFormat('#,##0').format(totalRevenueGenerated)}', style: const TextStyle(fontWeight: FontWeight.bold))),
                                         DataCell(
-                                          Text(
-                                            'Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}',
-                                            style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.success.withValues(alpha: 0.16),
+                                              borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                                            ),
+                                            child: Text(
+                                              'Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.success),
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -1108,8 +1172,11 @@ Future<Uint8List> _generatePdfReport(
   List<SessionModel> sessions,
   List<MassageChairBillModel> massageChairBills,
   List<UserModel> staff,
-  bool isAdmin,
-) async {
+  bool isAdmin, {
+  List<MonthlyPackageModel> packages = const [],
+  List<PackagePaymentModel> packagePayments = const [],
+  String salaryBasis = ClinicSettingsModel.basisInstalment,
+}) async {
   final pdf = pw.Document();
 
   final primaryColor = PdfColor.fromHex('#2196F3');
@@ -1396,52 +1463,49 @@ Future<Uint8List> _generatePdfReport(
       )
     );
   } else if (reportType == ReportType.staffSalary) {
-    final therapists = staff.where((s) => s.role == 'Therapist').toList();
-    double totalSessionsConducted = 0;
-    double totalRevenueGenerated = 0;
-    double totalSalaryExpense = 0;
-
-    final List<_StaffSalaryRowData> rowsData = [];
-    for (final therapist in therapists) {
-      final therapistSessions = filteredSessions.where((s) => s.therapistId == therapist.userId).toList();
-      final double revenue = therapistSessions.fold(0.0, (sum, s) => sum + s.charges);
-      final int count = therapistSessions.length;
-      final double salary = revenue * (therapist.revenuePercentage / 100);
-
-      totalSessionsConducted += count;
-      totalRevenueGenerated += revenue;
-      totalSalaryExpense += salary;
-
-      rowsData.add(_StaffSalaryRowData(name: therapist.fullName, email: therapist.email, percentage: therapist.revenuePercentage, sessionsCount: count, revenue: revenue, salary: salary));
-    }
+    final result = _computeUnifiedSalaryReport(
+      sessions: filteredSessions,
+      staff: staff,
+      packages: packages,
+      packagePayments: packagePayments,
+      salaryBasis: salaryBasis,
+    );
+    final rowsData = result.rows;
+    final basisLabel = salaryBasis == ClinicSettingsModel.basisFullPaid ? 'Full Paid' : 'Instalment';
 
     content.add(
       pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text('Staff Salary Report ($timeframeText)', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: successColor)),
-          pw.SizedBox(height: 10),
-          pw.Text('Total Clinic Salary Expense: Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: successColor)),
+          pw.SizedBox(height: 6),
+          pw.Text('Daily Paid + Monthly Package Shares (Basis: $basisLabel)', style: pw.TextStyle(fontSize: 10, color: textSecondary)),
+          pw.SizedBox(height: 8),
+          pw.Text('Total Clinic Salary Expense: Rs. ${NumberFormat('#,##0').format(result.totalSalaryExpense)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: successColor)),
           pw.SizedBox(height: 20),
         ]
       )
     );
 
     final tableData = <List<String>>[
-      ['Therapist', 'Revenue %', 'Sessions Conducted', 'Revenue Generated', 'Calculated Salary'],
+      ['Therapist', 'Revenue %', 'Sessions', 'Daily Revenue', 'Package Revenue Share', 'Total Revenue', 'Calculated Salary'],
       ...rowsData.map((row) => [
         row.name,
         '${row.percentage.toStringAsFixed(0)}%',
         '${row.sessionsCount}',
+        'Rs. ${NumberFormat('#,##0').format(row.dailyRevenue)}',
+        'Rs. ${NumberFormat('#,##0').format(row.packageRevenue)}',
         'Rs. ${NumberFormat('#,##0').format(row.revenue)}',
         'Rs. ${NumberFormat('#,##0').format(row.salary)}',
       ]),
       [
         'TOTALS',
         '-',
-        '${totalSessionsConducted.toInt()}',
-        'Rs. ${NumberFormat('#,##0').format(totalRevenueGenerated)}',
-        'Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}'
+        '${result.totalSessionsConducted}',
+        'Rs. ${NumberFormat('#,##0').format(result.totalDailyRevenue)}',
+        'Rs. ${NumberFormat('#,##0').format(result.totalPackageRevenue)}',
+        'Rs. ${NumberFormat('#,##0').format(result.totalRevenueGenerated)}',
+        'Rs. ${NumberFormat('#,##0').format(result.totalSalaryExpense)}'
       ]
     ];
 
@@ -1518,8 +1582,11 @@ Future<Uint8List> _generateDocxReport(
   List<SessionModel> sessions,
   List<MassageChairBillModel> massageChairBills,
   List<UserModel> staff,
-  bool isAdmin,
-) async {
+  bool isAdmin, {
+  List<MonthlyPackageModel> packages = const [],
+  List<PackagePaymentModel> packagePayments = const [],
+  String salaryBasis = ClinicSettingsModel.basisInstalment,
+}) async {
   final now = DateTime.now();
   DateTime filterStartDate;
   switch (timeFilter) {
@@ -1698,36 +1765,30 @@ Future<Uint8List> _generateDocxReport(
     }
     builder.table(data);
   } else if (reportType == ReportType.staffSalary) {
-    final therapists = staff.where((s) => s.role == 'Therapist').toList();
-    double totalSessionsConducted = 0;
-    double totalRevenueGenerated = 0;
-    double totalSalaryExpense = 0;
-
-    final List<_StaffSalaryRowData> rowsData = [];
-    for (final therapist in therapists) {
-      final therapistSessions = filteredSessions.where((s) => s.therapistId == therapist.userId).toList();
-      final double revenue = therapistSessions.fold(0.0, (sum, s) => sum + s.charges);
-      final int count = therapistSessions.length;
-      final double salary = revenue * (therapist.revenuePercentage / 100);
-
-      totalSessionsConducted += count;
-      totalRevenueGenerated += revenue;
-      totalSalaryExpense += salary;
-
-      rowsData.add(_StaffSalaryRowData(name: therapist.fullName, email: therapist.email, percentage: therapist.revenuePercentage, sessionsCount: count, revenue: revenue, salary: salary));
-    }
+    final result = _computeUnifiedSalaryReport(
+      sessions: filteredSessions,
+      staff: staff,
+      packages: packages,
+      packagePayments: packagePayments,
+      salaryBasis: salaryBasis,
+    );
+    final rowsData = result.rows;
+    final basisLabel = salaryBasis == ClinicSettingsModel.basisFullPaid ? 'Full Paid' : 'Instalment';
 
     builder.h3('Staff Salaries Summary')
-           .p('Total Clinic Salary Expense: Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}');
+           .p('Daily Paid + Monthly Package Shares (Basis: $basisLabel)')
+           .p('Total Clinic Salary Expense: Rs. ${NumberFormat('#,##0').format(result.totalSalaryExpense)}');
 
     final List<List<String>> data = [
-      ['Therapist', 'Revenue Percentage', 'Sessions Conducted', 'Revenue Generated', 'Calculated Salary']
+      ['Therapist', 'Revenue %', 'Sessions', 'Daily Revenue', 'Package Revenue Share', 'Total Revenue', 'Calculated Salary']
     ];
     for (final row in rowsData) {
       data.add([
         row.name,
         '${row.percentage.toStringAsFixed(0)}%',
         '${row.sessionsCount}',
+        'Rs. ${NumberFormat('#,##0').format(row.dailyRevenue)}',
+        'Rs. ${NumberFormat('#,##0').format(row.packageRevenue)}',
         'Rs. ${NumberFormat('#,##0').format(row.revenue)}',
         'Rs. ${NumberFormat('#,##0').format(row.salary)}'
       ]);
@@ -1735,9 +1796,11 @@ Future<Uint8List> _generateDocxReport(
     data.add([
       'TOTALS',
       '-',
-      '${totalSessionsConducted.toInt()}',
-      'Rs. ${NumberFormat('#,##0').format(totalRevenueGenerated)}',
-      'Rs. ${NumberFormat('#,##0').format(totalSalaryExpense)}'
+      '${result.totalSessionsConducted}',
+      'Rs. ${NumberFormat('#,##0').format(result.totalDailyRevenue)}',
+      'Rs. ${NumberFormat('#,##0').format(result.totalPackageRevenue)}',
+      'Rs. ${NumberFormat('#,##0').format(result.totalRevenueGenerated)}',
+      'Rs. ${NumberFormat('#,##0').format(result.totalSalaryExpense)}'
     ]);
     builder.table(data);
   }
@@ -1755,6 +1818,9 @@ class PrintPreviewDialog extends StatelessWidget {
   final List<MassageChairBillModel> massageChairBills;
   final List<UserModel> staff;
   final bool isAdmin;
+  final List<MonthlyPackageModel> packages;
+  final List<PackagePaymentModel> packagePayments;
+  final String salaryBasis;
 
   const PrintPreviewDialog({
     super.key,
@@ -1765,6 +1831,9 @@ class PrintPreviewDialog extends StatelessWidget {
     required this.massageChairBills,
     required this.staff,
     required this.isAdmin,
+    this.packages = const [],
+    this.packagePayments = const [],
+    this.salaryBasis = ClinicSettingsModel.basisInstalment,
   });
 
   @override
@@ -1834,6 +1903,9 @@ class PrintPreviewDialog extends StatelessWidget {
                           massageChairBills,
                           staff,
                           isAdmin,
+                          packages: packages,
+                          packagePayments: packagePayments,
+                          salaryBasis: salaryBasis,
                         ),
                         useActions: false,
                         allowPrinting: true,
@@ -1870,6 +1942,9 @@ class PrintPreviewDialog extends StatelessWidget {
                               massageChairBills,
                               staff,
                               isAdmin,
+                              packages: packages,
+                              packagePayments: packagePayments,
+                              salaryBasis: salaryBasis,
                             );
                             _downloadFile(bytes, '$baseFilename.pdf', 'application/pdf');
                           },
@@ -1891,6 +1966,9 @@ class PrintPreviewDialog extends StatelessWidget {
                               massageChairBills,
                               staff,
                               isAdmin,
+                              packages: packages,
+                              packagePayments: packagePayments,
+                              salaryBasis: salaryBasis,
                             );
                             _downloadFile(
                               bytes,
@@ -1926,6 +2004,9 @@ class PrintPreviewDialog extends StatelessWidget {
                               massageChairBills,
                               staff,
                               isAdmin,
+                              packages: packages,
+                              packagePayments: packagePayments,
+                              salaryBasis: salaryBasis,
                             );
                             final xFile = XFile.fromData(
                               bytes,
@@ -1951,6 +2032,9 @@ class PrintPreviewDialog extends StatelessWidget {
                               massageChairBills,
                               staff,
                               isAdmin,
+                              packages: packages,
+                              packagePayments: packagePayments,
+                              salaryBasis: salaryBasis,
                             );
                             final xFile = XFile.fromData(
                               bytes,
@@ -2029,11 +2113,91 @@ class _DuesRowData {
   });
 }
 
+class _UnifiedSalaryReportResult {
+  final List<_StaffSalaryRowData> rows;
+  final int totalSessionsConducted;
+  final double totalDailyRevenue;
+  final double totalPackageRevenue;
+  final double totalRevenueGenerated;
+  final double totalSalaryExpense;
+
+  const _UnifiedSalaryReportResult({
+    required this.rows,
+    required this.totalSessionsConducted,
+    required this.totalDailyRevenue,
+    required this.totalPackageRevenue,
+    required this.totalRevenueGenerated,
+    required this.totalSalaryExpense,
+  });
+}
+
+_UnifiedSalaryReportResult _computeUnifiedSalaryReport({
+  required List<SessionModel> sessions,
+  required List<UserModel> staff,
+  required List<MonthlyPackageModel> packages,
+  required List<PackagePaymentModel> packagePayments,
+  required String salaryBasis,
+}) {
+  final therapists = staff.where((s) => s.role == 'Therapist').toList();
+  final monthKey = MonthlyPackageModel.buildMonthKey(DateTime.now());
+  final allocation = PackageSalaryCalculator.allocateForMonth(
+    monthKey: monthKey,
+    packages: packages,
+    payments: packagePayments,
+    sessions: sessions,
+    basis: salaryBasis,
+  );
+
+  int totalSessionsConducted = 0;
+  double totalDailyRevenue = 0;
+  double totalPackageRevenue = 0;
+  double totalRevenueGenerated = 0;
+  double totalSalaryExpense = 0;
+  final rows = <_StaffSalaryRowData>[];
+
+  for (final therapist in therapists) {
+    final breakdown = PackageSalaryCalculator.computeTherapistBreakdown(
+      therapistId: therapist.userId,
+      revenuePercentage: therapist.revenuePercentage,
+      periodSessions: sessions,
+      allocation: allocation,
+    );
+
+    totalSessionsConducted += breakdown.sessionsConducted;
+    totalDailyRevenue += breakdown.dailyPaidRevenue;
+    totalPackageRevenue += breakdown.packageRevenueShare;
+    totalRevenueGenerated += breakdown.totalRevenue;
+    totalSalaryExpense += breakdown.calculatedSalary;
+
+    rows.add(_StaffSalaryRowData(
+      name: therapist.fullName,
+      email: therapist.email,
+      percentage: therapist.revenuePercentage,
+      sessionsCount: breakdown.sessionsConducted,
+      dailyRevenue: breakdown.dailyPaidRevenue,
+      packageRevenue: breakdown.packageRevenueShare,
+      revenue: breakdown.totalRevenue,
+      salary: breakdown.calculatedSalary,
+    ));
+  }
+
+  return _UnifiedSalaryReportResult(
+    rows: rows,
+    totalSessionsConducted: totalSessionsConducted,
+    totalDailyRevenue: totalDailyRevenue,
+    totalPackageRevenue: totalPackageRevenue,
+    totalRevenueGenerated: totalRevenueGenerated,
+    totalSalaryExpense: totalSalaryExpense,
+  );
+}
+
 class _StaffSalaryRowData {
   final String name;
   final String email;
   final double percentage;
   final int sessionsCount;
+  final double dailyRevenue;
+  final double packageRevenue;
   final double revenue;
   final double salary;
 
@@ -2042,6 +2206,8 @@ class _StaffSalaryRowData {
     required this.email,
     required this.percentage,
     required this.sessionsCount,
+    this.dailyRevenue = 0.0,
+    this.packageRevenue = 0.0,
     required this.revenue,
     required this.salary,
   });

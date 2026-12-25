@@ -11,6 +11,8 @@ import '../../auth/providers/auth_provider.dart';
 import '../../staff/providers/staff_provider.dart';
 import '../providers/patients_provider.dart';
 import '../../billing/providers/massage_chair_provider.dart';
+import '../../packages/providers/monthly_package_provider.dart';
+import '../../../models/monthly_package_model.dart';
 
 class AddPatientScreen extends ConsumerStatefulWidget {
   final String? patientId;
@@ -44,6 +46,14 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
   final _consultationNotesController = TextEditingController();
   String _consultationPaymentStatus = 'Unpaid';
   DateTime? _consultationPaymentDate;
+
+  // Monthly Package billing fields
+  final _monthlyPackageAmountController = TextEditingController();
+  final _monthlySessionsIncludedController = TextEditingController(
+    text: PatientModel.defaultMonthlySessionsIncluded.toString(),
+  );
+  String _billingType = PatientModel.billingTypeDaily;
+  bool _autoRenewPackage = true;
   
   String _selectedGender = 'Male';
   late bool _isEditMode;
@@ -93,6 +103,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
       _consultationPaymentStatus = p.consultationPaymentStatus ?? 'Unpaid';
       _consultationPaymentDate = p.consultationPaymentDate;
       _consultationNotesController.text = p.consultationNotes ?? '';
+
+      _billingType = p.billingType;
+      _monthlyPackageAmountController.text =
+          p.monthlyPackageAmount != null ? p.monthlyPackageAmount!.toStringAsFixed(0) : '';
+      _monthlySessionsIncludedController.text = p.monthlySessionsIncluded.toString();
+      _autoRenewPackage = p.autoRenewPackage;
     }
   }
 
@@ -112,6 +128,8 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
     _durationController.dispose();
     _consultationFeeController.dispose();
     _consultationNotesController.dispose();
+    _monthlyPackageAmountController.dispose();
+    _monthlySessionsIncludedController.dispose();
     super.dispose();
   }
 
@@ -437,6 +455,37 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
           ? null 
           : _consultationPaymentStatus;
 
+      final isAdmin = ref.read(authProvider).role == 'Admin';
+      final existingPatient = _isEditMode ? widget.patient : null;
+      final String savedBillingType;
+      final double? savedMonthlyAmount;
+      final int savedMonthlySessions;
+      final bool savedAutoRenew;
+
+      if (isMassageChair) {
+        savedBillingType = existingPatient?.billingType ?? PatientModel.billingTypeDaily;
+        savedMonthlyAmount = existingPatient?.monthlyPackageAmount;
+        savedMonthlySessions = existingPatient?.monthlySessionsIncluded ?? PatientModel.defaultMonthlySessionsIncluded;
+        savedAutoRenew = existingPatient?.autoRenewPackage ?? true;
+      } else if (isAdmin) {
+        savedBillingType = _billingType;
+        if (_billingType == PatientModel.billingTypeMonthlyPackage) {
+          savedMonthlyAmount = double.parse(_monthlyPackageAmountController.text.trim());
+          savedMonthlySessions = int.parse(_monthlySessionsIncludedController.text.trim());
+          savedAutoRenew = _autoRenewPackage;
+        } else {
+          savedMonthlyAmount = null;
+          savedMonthlySessions = PatientModel.defaultMonthlySessionsIncluded;
+          savedAutoRenew = true;
+        }
+      } else {
+        // Therapist is view-only for package settings; preserve existing values.
+        savedBillingType = existingPatient?.billingType ?? PatientModel.billingTypeDaily;
+        savedMonthlyAmount = existingPatient?.monthlyPackageAmount;
+        savedMonthlySessions = existingPatient?.monthlySessionsIncluded ?? PatientModel.defaultMonthlySessionsIncluded;
+        savedAutoRenew = existingPatient?.autoRenewPackage ?? true;
+      }
+
       final patient = PatientModel(
         patientId: patientId,
         fullName: _nameController.text.trim(),
@@ -458,6 +507,10 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
         consultationNotes: isMassageChair ? null : (_consultationNotesController.text.trim().isNotEmpty ? _consultationNotesController.text.trim() : null),
         paymentType: (isMassageChair ? _massagePaymentStatus == 'Fee Waiver' : _consultationPaymentStatus == 'Fee Waiver') ? 'feeWaiver' : 'regular',
         isFeeWaiver: isMassageChair ? _massagePaymentStatus == 'Fee Waiver' : _consultationPaymentStatus == 'Fee Waiver',
+        billingType: savedBillingType,
+        monthlyPackageAmount: savedMonthlyAmount,
+        monthlySessionsIncluded: savedMonthlySessions,
+        autoRenewPackage: savedAutoRenew,
       );
 
       final notifier = ref.read(patientOperationProvider.notifier);
@@ -481,6 +534,17 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
           createdAt: DateTime.now(),
         );
         await ref.read(massageChairBillOperationProvider.notifier).addBill(bill);
+      }
+
+      // If Admin saved a Monthly Package patient, ensure current-month package exists
+      if (!isMassageChair && isAdmin && patient.isMonthlyPackage) {
+        final currentMonthKey = MonthlyPackageModel.buildMonthKey(DateTime.now());
+        await ref.read(monthlyPackageOperationProvider.notifier).ensurePackageForMonth(
+              patient: patient,
+              monthKey: currentMonthKey,
+              renewalSource: MonthlyPackageModel.renewalFirst,
+              actor: ref.read(authProvider).userModel,
+            );
       }
 
       final state = ref.read(patientOperationProvider);
@@ -1113,6 +1177,12 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
                             ),
                             AppSizes.h24,
                           ],
+
+                          // ── Billing Type: Daily / Monthly Package ──
+                          const Divider(),
+                          AppSizes.h20,
+                          _buildBillingTypeSection(textTheme: textTheme, isAdmin: isAdmin),
+                          AppSizes.h24,
                         ],
 
                         // ── Massage Chair Billing Section (New Registrations Only) ──
@@ -1361,6 +1431,275 @@ class _AddPatientScreenState extends ConsumerState<AddPatientScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildBillingTypeSection({
+    required TextTheme textTheme,
+    required bool isAdmin,
+  }) {
+    final isMonthly = _billingType == PatientModel.billingTypeMonthlyPackage;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.teal.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+              ),
+              child: const Icon(Icons.calendar_month_rounded, color: Colors.teal, size: 22),
+            ),
+            AppSizes.w12,
+            Expanded(
+              child: Text(
+                'Billing Type',
+                style: textTheme.headlineSmall?.copyWith(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            if (!isAdmin)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: const Text(
+                  'Read-only (Admin only)',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                ),
+              ),
+          ],
+        ),
+        AppSizes.h8,
+        Text(
+          isAdmin
+              ? 'Choose whether this patient is billed per session (Daily) or on a fixed Monthly Package.'
+              : 'Package billing settings can only be changed by an Admin.',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        AppSizes.h16,
+        if (!isAdmin) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSizes.p16),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isMonthly ? 'Monthly Package' : 'Daily',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                if (isMonthly) ...[
+                  AppSizes.h8,
+                  Text(
+                    'Package Amount: Rs. ${_monthlyPackageAmountController.text.isNotEmpty ? _monthlyPackageAmountController.text : '0'}',
+                    style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                  AppSizes.h4,
+                  Text(
+                    'Sessions per Month: ${_monthlySessionsIncludedController.text.isNotEmpty ? _monthlySessionsIncludedController.text : PatientModel.defaultMonthlySessionsIncluded}',
+                    style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                  AppSizes.h4,
+                  Text(
+                    'Auto-Renew: ${_autoRenewPackage ? 'On' : 'Off'}',
+                    style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ] else ...[
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
+              border: Border.all(color: AppColors.border, width: 1.2),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () => setState(() => _billingType = PatientModel.billingTypeDaily),
+                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(8)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: !isMonthly ? AppColors.primaryLight : null,
+                        borderRadius: const BorderRadius.horizontal(left: Radius.circular(8)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            !isMonthly ? Icons.radio_button_checked : Icons.radio_button_off,
+                            color: !isMonthly ? AppColors.primary : AppColors.textSecondary,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Daily',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: !isMonthly ? AppColors.primaryDark : AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Container(width: 1.2, height: 48, color: AppColors.border),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => setState(() => _billingType = PatientModel.billingTypeMonthlyPackage),
+                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(8)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: isMonthly ? Colors.teal.withValues(alpha: 0.12) : null,
+                        borderRadius: const BorderRadius.horizontal(right: Radius.circular(8)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            isMonthly ? Icons.radio_button_checked : Icons.radio_button_off,
+                            color: isMonthly ? Colors.teal : AppColors.textSecondary,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Monthly Package',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: isMonthly ? Colors.teal : AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isMonthly) ...[
+            AppSizes.h20,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final bool isNarrow = constraints.maxWidth < 600;
+
+                final amountField = TextFormField(
+                  controller: _monthlyPackageAmountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    hintText: 'Enter monthly amount (e.g. 25000)',
+                    prefixIcon: Icon(Icons.payments_outlined, size: 20),
+                    prefixText: 'Rs. ',
+                  ),
+                  validator: (val) => PatientModel.validateMonthlyPackageAmount(
+                    val,
+                    isMonthlyPackage: _billingType == PatientModel.billingTypeMonthlyPackage,
+                  ),
+                );
+
+                final sessionsField = TextFormField(
+                  controller: _monthlySessionsIncludedController,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  decoration: const InputDecoration(
+                    hintText: 'Default 26',
+                    prefixIcon: Icon(Icons.event_repeat_rounded, size: 20),
+                  ),
+                  validator: (val) => PatientModel.validateMonthlySessionsIncluded(
+                    val,
+                    isMonthlyPackage: _billingType == PatientModel.billingTypeMonthlyPackage,
+                  ),
+                );
+
+                Widget buildLabeled(String label, Widget field) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: AppSizes.p16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        AppSizes.h8,
+                        field,
+                      ],
+                    ),
+                  );
+                }
+
+                if (isNarrow) {
+                  return Column(
+                    children: [
+                      buildLabeled('Monthly Package Amount *', amountField),
+                      buildLabeled('Sessions per Month *', sessionsField),
+                    ],
+                  );
+                }
+
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: buildLabeled('Monthly Package Amount *', amountField)),
+                    AppSizes.w24,
+                    Expanded(child: buildLabeled('Sessions per Month *', sessionsField)),
+                  ],
+                );
+              },
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(AppSizes.radiusMedium),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: SwitchListTile(
+                title: const Text(
+                  'Auto-Renew Package',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                ),
+                subtitle: const Text(
+                  'Automatically renew this package each month',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                value: _autoRenewPackage,
+                activeThumbColor: Colors.teal,
+                onChanged: (val) => setState(() => _autoRenewPackage = val),
+              ),
+            ),
+          ],
+        ],
+      ],
     );
   }
 

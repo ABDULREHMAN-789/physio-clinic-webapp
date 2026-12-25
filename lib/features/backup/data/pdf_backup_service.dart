@@ -449,6 +449,85 @@ class PdfBackupService {
       );
     }
 
+    void buildMonthlyPackagesSection() {
+      final items = filterAndSort(snapshot.monthlyPackages, 'createdAt');
+      addSection(
+        title: 'Monthly Packages',
+        headers: const [
+          'packageId',
+          'Patient ID',
+          'Month',
+          'Amount',
+          'Discount',
+          'Waived',
+          'Sessions',
+          'Status',
+        ],
+        rows: items.map((pkg) {
+          return [
+            truncateText(pkg['packageId'], 32),
+            truncateText(pkg['patientId'], 24),
+            truncateText(pkg['monthKey'], 12),
+            'Rs. ${numFmt.format(CsvBackupService.parseDouble(pkg['packageAmount']))}',
+            'Rs. ${numFmt.format(CsvBackupService.parseDouble(pkg['discountAmount']))}',
+            'Rs. ${numFmt.format(CsvBackupService.parseDouble(pkg['waivedAmount']))}',
+            truncateText(pkg['sessionsIncluded'], 8),
+            truncateText(pkg['status'], 16),
+          ];
+        }).toList(),
+      );
+    }
+
+    void buildPackagePaymentsSection() {
+      final items = filterAndSort(snapshot.packagePayments, 'paymentDate');
+      addSection(
+        title: 'Package Payments',
+        headers: const [
+          'paymentId',
+          'Package ID',
+          'Patient ID',
+          'Amount',
+          'Date',
+          'Method',
+          'Carry-Fwd',
+          'Voided',
+        ],
+        rows: items.map((pay) {
+          return [
+            truncateText(pay['paymentId'], 24),
+            truncateText(pay['packageId'], 32),
+            truncateText(pay['patientId'], 20),
+            'Rs. ${numFmt.format(CsvBackupService.parseDouble(pay['amount']))}',
+            formatDateCell(pay['paymentDate']),
+            truncateText(pay['method'], 16),
+            pay['isAdvanceCarryForward'] == true ? 'Yes' : 'No',
+            pay['isVoided'] == true ? 'Yes' : 'No',
+          ];
+        }).toList(),
+      );
+    }
+
+    void buildClinicSettingsSection() {
+      final items = filterAndSort(snapshot.clinicSettings, 'updatedAt');
+      addSection(
+        title: 'Clinic Settings',
+        headers: const [
+          'settingId',
+          'Package Salary Basis',
+          'Updated At',
+          'Updated By',
+        ],
+        rows: items.map((s) {
+          return [
+            truncateText(s['settingId'], 20),
+            truncateText(s['packageSalaryBasis'], 20),
+            formatDateCell(s['updatedAt']),
+            truncateText(s['updatedBy'], 24),
+          ];
+        }).toList(),
+      );
+    }
+
     switch (exportType) {
       case BackupExportType.allData:
         buildPatientsSection();
@@ -457,6 +536,9 @@ class PdfBackupService {
         buildUsersSection();
         buildActivityLogsSection();
         buildReassignmentLogsSection();
+        buildMonthlyPackagesSection();
+        buildPackagePaymentsSection();
+        buildClinicSettingsSection();
         buildSalaryReportSection();
         break;
       case BackupExportType.patients:
@@ -479,6 +561,15 @@ class PdfBackupService {
         break;
       case BackupExportType.reassignmentLogs:
         buildReassignmentLogsSection();
+        break;
+      case BackupExportType.monthlyPackages:
+        buildMonthlyPackagesSection();
+        break;
+      case BackupExportType.packagePayments:
+        buildPackagePaymentsSection();
+        break;
+      case BackupExportType.clinicSettings:
+        buildClinicSettingsSection();
         break;
     }
 

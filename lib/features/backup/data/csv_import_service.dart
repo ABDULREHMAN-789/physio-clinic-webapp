@@ -11,10 +11,13 @@ import '../../../core/services/firebase_service.dart';
 enum ImportCollectionType {
   patients('patients', 'Patients', 'patientId', 1),
   users('users', 'Staff (users)', 'userId', 2),
-  sessions('sessions', 'Sessions', 'sessionId', 3),
-  massageChairBills('massage_chair_bills', 'Massage chair bills', 'billId', 4),
-  activityLogs('activity_logs', 'Activity logs', 'logId', 5),
-  reassignmentLogs('reassignment_logs', 'Reassignment logs', 'reassignmentId', 6);
+  monthlyPackages('monthly_packages', 'Monthly packages', 'packageId', 3),
+  packagePayments('package_payments', 'Package payments', 'paymentId', 4),
+  sessions('sessions', 'Sessions', 'sessionId', 5),
+  massageChairBills('massage_chair_bills', 'Massage chair bills', 'billId', 6),
+  activityLogs('activity_logs', 'Activity logs', 'logId', 7),
+  reassignmentLogs('reassignment_logs', 'Reassignment logs', 'reassignmentId', 8),
+  clinicSettings('clinic_settings', 'Clinic settings', 'settingId', 9);
 
   final String collectionName;
   final String label;
@@ -146,6 +149,9 @@ class CsvImportService {
       'endDate',
       'revertDate',
     },
+    ImportCollectionType.monthlyPackages: {'createdAt', 'updatedAt'},
+    ImportCollectionType.packagePayments: {'paymentDate', 'createdAt'},
+    ImportCollectionType.clinicSettings: {'updatedAt'},
   };
 
   static const Map<ImportCollectionType, Set<String>> _requiredDateFields = {
@@ -155,22 +161,29 @@ class CsvImportService {
     ImportCollectionType.massageChairBills: {'sessionDate'},
     ImportCollectionType.activityLogs: {'timestamp'},
     ImportCollectionType.reassignmentLogs: {'assignmentDate'},
+    ImportCollectionType.monthlyPackages: {'createdAt'},
+    ImportCollectionType.packagePayments: {'paymentDate'},
+    ImportCollectionType.clinicSettings: {},
   };
 
   static const Map<ImportCollectionType, Set<String>> _intFields = {
-    ImportCollectionType.patients: {'age'},
+    ImportCollectionType.patients: {'age', 'monthlySessionsIncluded'},
+    ImportCollectionType.monthlyPackages: {'sessionsIncluded'},
   };
 
   static const Map<ImportCollectionType, Set<String>> _doubleFields = {
-    ImportCollectionType.patients: {'consultationFee'},
+    ImportCollectionType.patients: {'consultationFee', 'monthlyPackageAmount'},
     ImportCollectionType.users: {'revenuePercentage'},
     ImportCollectionType.sessions: {'charges'},
     ImportCollectionType.massageChairBills: {'fee'},
+    ImportCollectionType.monthlyPackages: {'packageAmount', 'discountAmount', 'waivedAmount'},
+    ImportCollectionType.packagePayments: {'amount'},
   };
 
   static const Map<ImportCollectionType, Set<String>> _boolFields = {
-    ImportCollectionType.patients: {'isTemporarilyReassigned', 'isFeeWaiver'},
+    ImportCollectionType.patients: {'isTemporarilyReassigned', 'isFeeWaiver', 'autoRenewPackage'},
     ImportCollectionType.users: {'isDeleted'},
+    ImportCollectionType.packagePayments: {'isAdvanceCarryForward', 'isVoided'},
   };
 
   static const Map<ImportCollectionType, Set<String>> _jsonFields = {
@@ -269,6 +282,7 @@ class CsvImportService {
     ImportCollectionType? overrideCollection,
     Set<String> queuedPatientIds = const {},
     Set<String> queuedUserIds = const {},
+    Set<String> queuedPackageIds = const {},
   }) {
     final List<List<String>> rows;
     try {
@@ -300,6 +314,7 @@ class CsvImportService {
       overrideCollection: overrideCollection,
       queuedPatientIds: queuedPatientIds,
       queuedUserIds: queuedUserIds,
+      queuedPackageIds: queuedPackageIds,
     );
   }
 
@@ -313,6 +328,7 @@ class CsvImportService {
     ImportCollectionType? overrideCollection,
     Set<String> queuedPatientIds = const {},
     Set<String> queuedUserIds = const {},
+    Set<String> queuedPackageIds = const {},
   }) {
     if (rows.isEmpty) {
       return CsvFilePreview(
@@ -404,6 +420,10 @@ class CsvImportService {
       ...existingIds.idsFor(ImportCollectionType.users),
       ...queuedUserIds,
     };
+    final knownPackageIds = <String>{
+      ...existingIds.idsFor(ImportCollectionType.monthlyPackages),
+      ...queuedPackageIds,
+    };
 
     final newRows = <ParsedImportRow>[];
     final existingRows = <ParsedImportRow>[];
@@ -447,6 +467,7 @@ class CsvImportService {
         recordId: recordId,
         knownPatientIds: knownPatientIds,
         knownUserIds: knownUserIds,
+        knownPackageIds: knownPackageIds,
       );
 
       if (parsed.errorReason != null) {
@@ -600,6 +621,7 @@ class CsvImportService {
     required String recordId,
     required Set<String> knownPatientIds,
     required Set<String> knownUserIds,
+    required Set<String> knownPackageIds,
   }) {
     final map = <String, dynamic>{};
     final dateFields = _dateFields[collection] ?? const <String>{};
@@ -795,6 +817,67 @@ class CsvImportService {
       case ImportCollectionType.reassignmentLogs:
         if (!map.containsKey('assignmentDate')) {
           return (data: null, errorReason: 'Missing required date "assignmentDate".');
+        }
+        break;
+
+      case ImportCollectionType.monthlyPackages:
+        if (!map.containsKey('createdAt')) {
+          return (data: null, errorReason: 'Missing required date "createdAt".');
+        }
+        if (!map.containsKey('packageAmount')) {
+          return (data: null, errorReason: 'Missing required packageAmount.');
+        }
+        final pkgPatientId = (map['patientId'] ?? '').toString().trim();
+        if (pkgPatientId.isEmpty) {
+          return (data: null, errorReason: 'Missing patientId.');
+        }
+        if (!knownPatientIds.contains(pkgPatientId)) {
+          return (
+            data: null,
+            errorReason:
+                'Orphan package: patientId "$pkgPatientId" does not exist in Firestore or queued Patients table.',
+          );
+        }
+        break;
+
+      case ImportCollectionType.packagePayments:
+        if (!map.containsKey('paymentDate')) {
+          return (data: null, errorReason: 'Missing required date "paymentDate".');
+        }
+        if (!map.containsKey('amount')) {
+          return (data: null, errorReason: 'Missing required amount.');
+        }
+        final payPatientId = (map['patientId'] ?? '').toString().trim();
+        if (payPatientId.isEmpty) {
+          return (data: null, errorReason: 'Missing patientId.');
+        }
+        if (!knownPatientIds.contains(payPatientId)) {
+          return (
+            data: null,
+            errorReason:
+                'Orphan payment: patientId "$payPatientId" does not exist in Firestore or queued Patients table.',
+          );
+        }
+        final payPackageId = (map['packageId'] ?? '').toString().trim();
+        if (payPackageId.isEmpty) {
+          return (data: null, errorReason: 'Missing packageId.');
+        }
+        if (!knownPackageIds.contains(payPackageId)) {
+          return (
+            data: null,
+            errorReason:
+                'Orphan payment: packageId "$payPackageId" does not exist in Firestore or queued Monthly packages table.',
+          );
+        }
+        break;
+
+      case ImportCollectionType.clinicSettings:
+        final basis = (map['packageSalaryBasis'] ?? '').toString().trim();
+        if (basis != 'instalment' && basis != 'fullPaid') {
+          return (
+            data: null,
+            errorReason: 'Invalid packageSalaryBasis "$basis". Must be instalment or fullPaid.',
+          );
         }
         break;
     }

@@ -19,7 +19,10 @@ enum BackupExportType {
   staffSalaryReport('staff_salary_report', 'Staff & salary report'),
   activityLogs('activity_logs', 'Activity logs'),
   users('users', 'Users (Staff Accounts)'),
-  reassignmentLogs('reassignment_logs', 'Reassignment logs');
+  reassignmentLogs('reassignment_logs', 'Reassignment logs'),
+  monthlyPackages('monthly_packages', 'Monthly packages'),
+  packagePayments('package_payments', 'Package payments'),
+  clinicSettings('clinic_settings', 'Clinic settings');
 
   final String fileKey;
   final String label;
@@ -50,6 +53,9 @@ class ClinicBackupSnapshot {
   final List<Map<String, dynamic>> users;
   final List<Map<String, dynamic>> activityLogs;
   final List<Map<String, dynamic>> reassignmentLogs;
+  final List<Map<String, dynamic>> monthlyPackages;
+  final List<Map<String, dynamic>> packagePayments;
+  final List<Map<String, dynamic>> clinicSettings;
 
   const ClinicBackupSnapshot({
     required this.patients,
@@ -58,6 +64,9 @@ class ClinicBackupSnapshot {
     required this.users,
     required this.activityLogs,
     required this.reassignmentLogs,
+    this.monthlyPackages = const [],
+    this.packagePayments = const [],
+    this.clinicSettings = const [],
   });
 }
 
@@ -119,6 +128,10 @@ class CsvBackupService {
     'consultationNotes',
     'paymentType',
     'isFeeWaiver',
+    'billingType',
+    'monthlyPackageAmount',
+    'monthlySessionsIncluded',
+    'autoRenewPackage',
   ];
 
   static const List<String> sessionColumns = [
@@ -131,6 +144,8 @@ class CsvBackupService {
     'nextRecommendation',
     'therapistId',
     'therapistName',
+    'packageId',
+    'monthKey',
   ];
 
   static const List<String> massageChairBillColumns = [
@@ -195,6 +210,45 @@ class CsvBackupService {
     'sessionsConducted',
     'totalRevenue',
     'calculatedSalary',
+  ];
+
+  static const List<String> monthlyPackageColumns = [
+    'packageId',
+    'patientId',
+    'monthKey',
+    'packageAmount',
+    'sessionsIncluded',
+    'discountAmount',
+    'discountReason',
+    'waivedAmount',
+    'waiveReason',
+    'status',
+    'renewalSource',
+    'createdAt',
+    'updatedAt',
+    'createdBy',
+  ];
+
+  static const List<String> packagePaymentColumns = [
+    'paymentId',
+    'packageId',
+    'patientId',
+    'amount',
+    'paymentDate',
+    'method',
+    'note',
+    'isAdvanceCarryForward',
+    'isVoided',
+    'voidReason',
+    'recordedBy',
+    'createdAt',
+  ];
+
+  static const List<String> clinicSettingColumns = [
+    'settingId',
+    'packageSalaryBasis',
+    'updatedAt',
+    'updatedBy',
   ];
 
   /// Converts a clinic display name into a clean lowercase filename segment.
@@ -297,6 +351,9 @@ class CsvBackupService {
         readIfNeeded('users', 'userId'),
         readIfNeeded('activity_logs', 'logId'),
         readIfNeeded('reassignment_logs', 'reassignmentId'),
+        readIfNeeded('monthly_packages', 'packageId'),
+        readIfNeeded('package_payments', 'paymentId'),
+        readIfNeeded('clinic_settings', 'settingId'),
       ]);
 
       if (errors.isNotEmpty) {
@@ -310,6 +367,9 @@ class CsvBackupService {
         users: results[3],
         activityLogs: results[4],
         reassignmentLogs: results[5],
+        monthlyPackages: results[6],
+        packagePayments: results[7],
+        clinicSettings: results[8],
       );
     }
 
@@ -370,6 +430,9 @@ class CsvBackupService {
           'users',
           'activity_logs',
           'reassignment_logs',
+          'monthly_packages',
+          'package_payments',
+          'clinic_settings',
         };
       case BackupExportType.patients:
         return const {'patients'};
@@ -385,6 +448,12 @@ class CsvBackupService {
         return const {'users'};
       case BackupExportType.reassignmentLogs:
         return const {'reassignment_logs'};
+      case BackupExportType.monthlyPackages:
+        return const {'monthly_packages'};
+      case BackupExportType.packagePayments:
+        return const {'package_payments'};
+      case BackupExportType.clinicSettings:
+        return const {'clinic_settings'};
     }
   }
 
@@ -560,6 +629,27 @@ class CsvBackupService {
           records: snapshot.reassignmentLogs,
           dateField: 'assignmentDate',
         );
+        tryAddCollectionFile(
+          backupType: 'monthly_packages',
+          idField: 'packageId',
+          canonicalColumns: monthlyPackageColumns,
+          records: snapshot.monthlyPackages,
+          dateField: 'createdAt',
+        );
+        tryAddCollectionFile(
+          backupType: 'package_payments',
+          idField: 'paymentId',
+          canonicalColumns: packagePaymentColumns,
+          records: snapshot.packagePayments,
+          dateField: 'paymentDate',
+        );
+        tryAddCollectionFile(
+          backupType: 'clinic_settings',
+          idField: 'settingId',
+          canonicalColumns: clinicSettingColumns,
+          records: snapshot.clinicSettings,
+          dateField: 'updatedAt',
+        );
         tryAddStaffSalaryFile();
         break;
       case BackupExportType.patients:
@@ -617,6 +707,33 @@ class CsvBackupService {
           canonicalColumns: reassignmentLogColumns,
           records: snapshot.reassignmentLogs,
           dateField: 'assignmentDate',
+        );
+        break;
+      case BackupExportType.monthlyPackages:
+        tryAddCollectionFile(
+          backupType: 'monthly_packages',
+          idField: 'packageId',
+          canonicalColumns: monthlyPackageColumns,
+          records: snapshot.monthlyPackages,
+          dateField: 'createdAt',
+        );
+        break;
+      case BackupExportType.packagePayments:
+        tryAddCollectionFile(
+          backupType: 'package_payments',
+          idField: 'paymentId',
+          canonicalColumns: packagePaymentColumns,
+          records: snapshot.packagePayments,
+          dateField: 'paymentDate',
+        );
+        break;
+      case BackupExportType.clinicSettings:
+        tryAddCollectionFile(
+          backupType: 'clinic_settings',
+          idField: 'settingId',
+          canonicalColumns: clinicSettingColumns,
+          records: snapshot.clinicSettings,
+          dateField: 'updatedAt',
         );
         break;
     }
